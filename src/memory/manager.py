@@ -21,14 +21,23 @@
 from __future__ import annotations
 
 import logging
+import threading
+from collections import OrderedDict
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from src.config import settings
-from src.memory.short_term import ShortTermMemory
 from src.memory.long_term import LongTermMemory, MemoryEntry
+from src.memory.short_term import ShortTermMemory
 
 logger = logging.getLogger(__name__)
+
+# 进程内短期记忆池上限（S5 可用性层）。
+# 池里每个元素是一条会话的滑动窗口；不封顶时进程内会话数决定内存上限，
+# 在 10G 容器里属于不可控增长。超限按 LRU 淘汰最久未访问的会话对象——
+# 这只影响进程内缓存，Redis（首选）与 PG 会话历史不受影响，
+# 下次访问会重新从 Redis 恢复。
+_STM_POOL_MAX_ENTRIES = 1024
 
 
 class MemoryManager:
@@ -48,8 +57,9 @@ class MemoryManager:
     """
 
     def __init__(self):
-        # ShortTermMemory 池：session_id → ShortTermMemory
-        self._stm_pool: Dict[str, ShortTermMemory] = {}
+        # ShortTermMemory 池：session_id → ShortTermMemory（LRU 封顶）
+        self._stm_pool: OrderedDict[str, ShortTermMemory] = OrderedDict()
+        self._stm_pool_lock = threading.Lock()
 
         # LongTermMemory 单例
         self._ltm: Optional[LongTermMemory] = None
@@ -61,12 +71,23 @@ class MemoryManager:
         return self._ltm
 
     def get_short_term(self, session_id: str) -> ShortTermMemory:
-        """获取或创建 session 级别的短期记忆"""
-        if session_id not in self._stm_pool:
-            self._stm_pool[session_id] = ShortTermMemory(
-                session_id=session_id,
-            )
-        return self._stm_pool[session_id]
+        """获取或创建 session 级别的短期记忆（池容量按 LRU 封顶）"""
+        with self._stm_pool_lock:
+            existing = self._stm_pool.get(session_id)
+            if existing is not None:
+                self._stm_pool.move_to_end(session_id)
+                return existing
+
+        # 构造可能触发 Redis/兜底读取，放在锁外，避免阻塞其他会话
+        created = ShortTermMemory(session_id=session_id)
+        with self._stm_pool_lock:
+            winner = self._stm_pool.get(session_id)
+            if winner is not None:
+                return winner
+            while len(self._stm_pool) >= _STM_POOL_MAX_ENTRIES:
+                self._stm_pool.popitem(last=False)
+            self._stm_pool[session_id] = created
+            return created
 
     # ==================================================================
     # 接入点 1: entry_node — 注入长期记忆上下文

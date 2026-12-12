@@ -5,7 +5,9 @@
 
 设计：
     - Redis 持久化（重启不丢任务） + 内存缓存（保证读取性能）
-    - Redis 不可用时自动降级为纯内存
+    - Redis 不可用时：进程内继续可读可处理，但**持久化失败必须显式上报**
+      （add_pending 返回 False + ERROR 日志 + agent_redis_degrade_total 计数），
+      不允许「接口成功、消息静默丢」——重启后待办队列会消失。
     - 线程安全（asyncio.Lock）
     - 记录 thread_id、上下文、创建时间、状态
 
@@ -22,41 +24,23 @@ import logging
 import time
 from typing import Any, Dict, List, Optional
 
-from src.config import settings
+from src.infrastructure.redis_availability import (
+    get_redis_client,
+    mark_redis_down,
+    record_degrade,
+)
 
 logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Redis 适配层（延迟初始化，连接失败自动降级为内存模式）
+# Redis 适配层（S5：统一走可用性契约，带连接超时与失败冷却）
 # ---------------------------------------------------------------------------
-
-_redis_client: Optional[object] = None
 
 
 def _get_redis():
     """延迟初始化 Redis 客户端（连接不可用时返回 None）"""
-    global _redis_client
-    if _redis_client is not None:
-        try:
-            _redis_client.ping()
-            return _redis_client
-        except Exception:
-            logger.warning("HITLManager: Redis ping failed, falling back to in-memory")
-            return None
-
-    try:
-        import redis as _redis_mod
-        # protocol=2 兼容 Redis 3.x（旧版 Windows Redis 不支持 HELLO/RESP3）
-        _redis_client = _redis_mod.from_url(
-            settings.redis_url, decode_responses=True, protocol=2,
-        )
-        _redis_client.ping()
-        logger.info("HITLManager: Redis connected (%s)", settings.redis_url)
-        return _redis_client
-    except Exception:
-        logger.info("HITLManager: Redis unavailable, using in-memory only")
-        return None
+    return get_redis_client(use="hitl_pending")
 
 
 # Redis key 常量
@@ -82,29 +66,58 @@ class HITLManager:
 
     # ---- Redis 持久化辅助方法 ----
 
-    def _persist_to_redis(self, thread_id: str, task: Dict[str, Any]) -> None:
-        """写入单条任务到 Redis"""
+    def _persist_to_redis(self, thread_id: str, task: Dict[str, Any]) -> bool:
+        """写入单条任务到 Redis
+
+        Returns:
+            True = 已持久化；False = Redis 不可用/写入失败（任务只在进程内，
+            重启即丢，调用方必须显式处理）。
+        """
         r = _get_redis()
         if r is None:
-            return
+            record_degrade("hitl_pending", "explicit_fail")
+            logger.error(
+                "HITL 待办未持久化（Redis 不可用）：thread=%s，"
+                "进程重启后该待办会丢失",
+                thread_id,
+            )
+            return False
         try:
             r.hset(
                 REDIS_KEY_HITL_PENDING,
                 thread_id,
                 json.dumps(task, ensure_ascii=False, default=str),
             )
+            return True
         except Exception as e:
-            logger.warning("HITLManager: persist to Redis failed (%s): %s", thread_id, e)
+            mark_redis_down("hitl_pending", e)
+            record_degrade("hitl_pending", "explicit_fail")
+            logger.error(
+                "HITL 待办未持久化（Redis 写入失败）：thread=%s err=%s",
+                thread_id,
+                e,
+            )
+            return False
 
     def _remove_from_redis(self, thread_id: str) -> None:
-        """从 Redis 删除单条任务"""
+        """从 Redis 删除单条任务（尽力而为；失败会造成重启后任务复活）"""
         r = _get_redis()
         if r is None:
+            record_degrade("hitl_pending", "memory_fallback")
+            logger.warning(
+                "HITL 待办删除未同步到 Redis（不可用）：thread=%s，"
+                "重启后可能被恢复为待处理",
+                thread_id,
+            )
             return
         try:
             r.hdel(REDIS_KEY_HITL_PENDING, thread_id)
         except Exception as e:
-            logger.warning("HITLManager: remove from Redis failed (%s): %s", thread_id, e)
+            mark_redis_down("hitl_pending", e)
+            record_degrade("hitl_pending", "memory_fallback")
+            logger.warning(
+                "HITLManager: remove from Redis failed (%s): %s", thread_id, e
+            )
 
     def _load_from_redis(self) -> int:
         """启动时从 Redis 加载所有未完成任务到内存
@@ -113,6 +126,8 @@ class HITLManager:
         """
         r = _get_redis()
         if r is None:
+            record_degrade("hitl_pending", "memory_fallback")
+            logger.warning("HITLManager: Redis 不可用，启动时无法恢复待办任务")
             return 0
         try:
             all_data = r.hgetall(REDIS_KEY_HITL_PENDING)
@@ -144,8 +159,13 @@ class HITLManager:
         interrupt_value: Dict[str, Any],
         session_id: str = "",
         user_id: str = "",
-    ) -> None:
-        """记录一个新的待处理任务"""
+    ) -> bool:
+        """记录一个新的待处理任务
+
+        Returns:
+            True = 已持久化到 Redis；False = 只在进程内存里（Redis 不可用
+            或写入失败）。调用方不得把 False 当成功吞掉，否则重启即静默丢待办。
+        """
         async with self._lock:
             task = {
                 "thread_id": thread_id,
@@ -158,11 +178,15 @@ class HITLManager:
             }
             self._pending[thread_id] = task
             # write-through：同步写入 Redis
-            self._persist_to_redis(thread_id, task)
+            persisted = self._persist_to_redis(thread_id, task)
             logger.info(
-                "HITL 任务已加入: thread=%s, user=%s, type=%s",
-                thread_id, user_id, interrupt_value.get("type"),
+                "HITL 任务已加入: thread=%s, user=%s, type=%s, persisted=%s",
+                thread_id,
+                user_id,
+                interrupt_value.get("type"),
+                persisted,
             )
+            return persisted
 
     async def list_pending(self) -> List[Dict[str, Any]]:
         """列出所有待处理任务"""

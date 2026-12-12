@@ -160,12 +160,20 @@ class Arbitrator:
                 # 工作流被暂停，记录到 HITL 管理器，等待人工介入
                 from src.graph.hitl_manager import get_hitl_manager
                 hitl = get_hitl_manager()
-                await hitl.add_pending(
+                persisted = await hitl.add_pending(
                     thread_id=session_id,
                     interrupt_value=interrupt_value or {},
                     session_id=session_id,
                     user_id=sender_id,
                 )
+                if not persisted:
+                    # S5：转人工不能静默丢——待办未进 Redis 时，进程一重启
+                    # 管理员待办列表就看不到这条，必须留可检索的告警。
+                    logger.warning(
+                        "转人工待办未持久化：thread=%s 只在进程内存中，"
+                        "Redis 恢复前重启需人工复查中断会话",
+                        session_id,
+                    )
 
                 return {
                     "reply": "正在为您转接人工客服，请稍候...",

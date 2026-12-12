@@ -41,46 +41,26 @@ import threading
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
-from src.config import settings
+from src.infrastructure.redis_availability import (
+    get_redis_client,
+    mark_redis_down,
+    record_degrade,
+)
 
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Redis 适配层（延迟初始化，连接失败自动降级为内存模式）
+# Redis 适配层（S5：统一走可用性契约，带连接超时与失败冷却）
 # ---------------------------------------------------------------------------
-
-_redis_client: Optional[object] = None
 
 
 def _get_redis():
     """延迟初始化 Redis 客户端（连接不可用时返回 None）
 
-    复用 short_term.py 的模式：
-    - 首次调用时创建连接
-    - 连接失败返回 None（自动降级为纯内存）
-    - 已连接时用 ping() 检查可用性
+    注册表以进程内字典为准，Redis 只是持久化快照：Redis 不可用时注册/心跳
+    照常工作，但进程重启后动态注册的 Agent 需要重新注册（已登记为风险）。
     """
-    global _redis_client
-    if _redis_client is not None:
-        try:
-            _redis_client.ping()
-            return _redis_client
-        except Exception:
-            logger.warning("AgentRegistry: Redis ping failed, falling back to in-memory")
-            return None
-
-    try:
-        import redis as _redis_mod
-        # protocol=2 兼容 Redis 3.x（旧版 Windows Redis 不支持 HELLO/RESP3）
-        _redis_client = _redis_mod.from_url(
-            settings.redis_url, decode_responses=True, protocol=2,
-        )
-        _redis_client.ping()
-        logger.info("AgentRegistry: Redis connected (%s)", settings.redis_url)
-        return _redis_client
-    except Exception:
-        logger.info("AgentRegistry: Redis unavailable, using in-memory only")
-        return None
+    return get_redis_client(use="agent_registry")
 
 
 # Redis key 常量
@@ -168,6 +148,7 @@ class AgentRegistry:
         """将单条 Agent 写入 Redis（write-through）"""
         r = _get_redis()
         if r is None:
+            record_degrade("agent_registry", "memory_fallback")
             return
         try:
             r.hset(
@@ -176,16 +157,21 @@ class AgentRegistry:
                 json.dumps(entry.to_dict(), ensure_ascii=False),
             )
         except Exception as e:
+            mark_redis_down("agent_registry", e)
+            record_degrade("agent_registry", "memory_fallback")
             logger.warning("AgentRegistry: persist to Redis failed (%s): %s", entry.agent_id, e)
 
     def _remove_from_redis(self, agent_id: str):
         """从 Redis 删除单条 Agent"""
         r = _get_redis()
         if r is None:
+            record_degrade("agent_registry", "memory_fallback")
             return
         try:
             r.hdel(REDIS_KEY_REGISTRY, agent_id)
         except Exception as e:
+            mark_redis_down("agent_registry", e)
+            record_degrade("agent_registry", "memory_fallback")
             logger.warning("AgentRegistry: remove from Redis failed (%s): %s", agent_id, e)
 
     def load_from_redis(self) -> int:
@@ -196,6 +182,10 @@ class AgentRegistry:
         """
         r = _get_redis()
         if r is None:
+            record_degrade("agent_registry", "memory_fallback")
+            logger.warning(
+                "AgentRegistry: Redis 不可用，启动时无法恢复动态注册的 Agent"
+            )
             return 0
         try:
             all_data = r.hgetall(REDIS_KEY_REGISTRY)

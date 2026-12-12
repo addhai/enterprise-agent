@@ -1,7 +1,7 @@
 """短期记忆管理：滑动窗口 + 对话摘要
 
 存储策略：Redis 优先（按 session_id 隔离，支持 TTL 过期）
-         无 Redis 时自动降级为进程内存
+         无 Redis 时降级为进程内 LRU/TTL 兜底（容量受限，见 S5 可用性层）
 
 摘要生成：LLM 提取（保留用户意图、关键事实、已完成操作）
          无 LLM 时降级为关键词提取
@@ -13,37 +13,46 @@ import json
 import logging
 
 from src.config import settings
+from src.infrastructure.redis_availability import (
+    ProcessCache,
+    get_redis_client,
+    mark_redis_down,
+    record_degrade,
+)
 
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Redis 适配层
+# Redis 适配层（S5：统一走可用性契约，带连接超时与失败冷却）
 # ---------------------------------------------------------------------------
-
-_redis_client: object | None = None
 
 
 def _get_redis():
-    """延迟初始化 Redis 客户端（连接不可用时返回 None）"""
-    global _redis_client
-    if _redis_client is not None:
-        try:
-            _redis_client.ping()
-            return _redis_client
-        except Exception:
-            logger.warning("Redis ping failed, falling back to in-memory")
-            return None
+    """延迟初始化 Redis 客户端（连接不可用时返回 None）。
 
-    try:
-        import redis as _redis_mod
+    S5：不再自己 from_url + ping，改走 src.infrastructure.redis_availability，
+    以免 Redis 挂死时每条消息都阻塞一次连接超时。
+    """
+    return get_redis_client(use="session_memory")
 
-        _redis_client = _redis_mod.from_url(settings.redis_url, decode_responses=True)
-        _redis_client.ping()
-        logger.info("ShortTermMemory: Redis connected (%s)", settings.redis_url)
-        return _redis_client
-    except Exception:
-        logger.info("ShortTermMemory: Redis unavailable, using in-memory fallback")
-        return None
+
+# ---------------------------------------------------------------------------
+# 进程内兜底缓存（纯缓存类用途：Redis 挂掉时短期记忆不丢、不涨）
+# ---------------------------------------------------------------------------
+
+# 容量上限：会话级快照，单条约几 KB，512 条约几 MB，10G 容器里可接受。
+# 不做成配置项：config.py 的末尾区块归 S2/S3，S5 按契约 C4 不越界。
+_STM_FALLBACK_MAX_ENTRIES = 512
+
+_FALLBACK = ProcessCache(
+    max_entries=_STM_FALLBACK_MAX_ENTRIES,
+    ttl_seconds=max(int(settings.short_term_ttl), 1),
+)
+
+
+def reset_fallback_cache() -> None:
+    """清空进程内兜底（测试隔离 / 运维复位用）。"""
+    _FALLBACK.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -256,42 +265,79 @@ class ShortTermMemory:
         return f"ea:stm:{self.session_id}"
 
     def _save_to_redis(self) -> None:
+        key = self._redis_key()
+        payload = json.dumps(
+            {
+                "history": self._full_history,
+                "summary": self._summary,
+            }
+        )
+        # 先镜像到进程内兜底：Redis 与兜底各自有 TTL，容量按 LRU 封顶。
+        # 这不是「改成内存版」——下面仍优先写 Redis。
+        _FALLBACK.set(key, payload)
+
         r = _get_redis()
         if r is None:
+            record_degrade("session_memory", "memory_fallback")
             return
         try:
-            payload = json.dumps(
-                {
-                    "history": self._full_history,
-                    "summary": self._summary,
-                }
-            )
-            r.setex(self._redis_key(), settings.short_term_ttl, payload)
+            r.setex(key, settings.short_term_ttl, payload)
         except Exception as e:
-            logger.debug("ShortTermMemory Redis save failed: %s", e)
+            mark_redis_down("session_memory", e)
+            record_degrade("session_memory", "memory_fallback")
+            logger.warning("ShortTermMemory Redis save failed: %s", e)
 
     def _load_from_redis(self) -> None:
+        key = self._redis_key()
         r = _get_redis()
         if r is None:
+            self._restore_from_fallback()
+            record_degrade("session_memory", "memory_fallback")
             return
         try:
-            payload = r.get(self._redis_key())
-            if payload:
-                data = json.loads(payload)
-                self._full_history = data.get("history", [])
-                self._summary = data.get("summary", "")
-                logger.debug(
-                    "Restored short-term memory from Redis: %d msgs",
-                    len(self._full_history),
-                )
+            payload = r.get(key)
         except Exception as e:
-            logger.debug("ShortTermMemory Redis load failed: %s", e)
+            mark_redis_down("session_memory", e)
+            record_degrade("session_memory", "memory_fallback")
+            logger.warning("ShortTermMemory Redis load failed: %s", e)
+            self._restore_from_fallback()
+            return
+        if not payload:
+            return  # Redis 是权威源：命中不了就按空会话处理，不回读旧兜底
+        try:
+            data = json.loads(payload)
+            self._full_history = data.get("history", [])
+            self._summary = data.get("summary", "")
+            logger.debug(
+                "Restored short-term memory from Redis: %d msgs",
+                len(self._full_history),
+            )
+        except Exception as e:
+            logger.debug("ShortTermMemory Redis payload invalid: %s", e)
+
+    def _restore_from_fallback(self) -> None:
+        """Redis 不可用时从进程内兜底恢复（只读，不越权）。"""
+        payload = _FALLBACK.get(self._redis_key())
+        if not payload:
+            return
+        try:
+            data = json.loads(payload)
+        except Exception as e:
+            logger.debug("ShortTermMemory fallback payload invalid: %s", e)
+            return
+        self._full_history = data.get("history", [])
+        self._summary = data.get("summary", "")
 
     def _delete_from_redis(self) -> None:
+        key = self._redis_key()
+        _FALLBACK.delete(key)
         r = _get_redis()
         if r is None:
+            record_degrade("session_memory", "memory_fallback")
             return
         try:
-            r.delete(self._redis_key())
+            r.delete(key)
         except Exception as e:
-            logger.debug("ShortTermMemory Redis delete failed: %s", e)
+            mark_redis_down("session_memory", e)
+            record_degrade("session_memory", "memory_fallback")
+            logger.warning("ShortTermMemory Redis delete failed: %s", e)
