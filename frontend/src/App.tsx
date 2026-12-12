@@ -101,8 +101,8 @@ function Navigation({
                   我的会话
                 </button>
                 <div style={{ height: 1, background: 'var(--border-subtle)', margin: '4px 8px' }} />
-                <button style={{ display: 'flex', width: '100%', gap: 8, padding: '8px 12px', border: 'none', background: 'none', fontSize: 13, color: '#ef4444', cursor: 'pointer', borderRadius: 'var(--radius-sm)' }}
-                  onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(239,68,68,0.06)')}
+                <button style={{ display: 'flex', width: '100%', gap: 8, padding: '8px 12px', border: 'none', background: 'none', fontSize: 13, color: '#ffffff', cursor: 'pointer', borderRadius: 'var(--radius-sm)' }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255, 255, 255, 0.03)')}
                   onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
                   data-testid="nav-logout" onClick={() => { setUserMenuOpen(false); onLogout() }}>
                   退出登录
@@ -160,8 +160,20 @@ function HeroSection() {
 
             <div className="hero-actions">
               <button className="btn btn-primary" onClick={() => {
+                // 浮窗按钮只监听 mousedown/mouseup 来区分拖拽与点击，
+                // 直接 click() 不会触发开关，这里派发完整事件序列。
                 const el = document.querySelector('.chat-toggle') as HTMLElement
-                el?.click()
+                if (el) {
+                  const rect = el.getBoundingClientRect()
+                  const opts = {
+                    bubbles: true,
+                    cancelable: true,
+                    clientX: rect.left + rect.width / 2,
+                    clientY: rect.top + rect.height / 2,
+                  }
+                  el.dispatchEvent(new MouseEvent('mousedown', opts))
+                  document.dispatchEvent(new MouseEvent('mouseup', opts))
+                }
               }}>
                 打开控制台
               </button>
@@ -175,16 +187,16 @@ function HeroSection() {
 
             <div className="hero-metrics">
               <div className="hero-metric">
-                <div className="hero-metric-value">99.2%</div>
-                <div className="hero-metric-label">意图识别准确率</div>
+                <div className="hero-metric-value">108</div>
+                <div className="hero-metric-label">REST 接口</div>
               </div>
               <div className="hero-metric">
-                <div className="hero-metric-value">&lt;800ms</div>
-                <div className="hero-metric-label">平均响应延迟</div>
+                <div className="hero-metric-value">314</div>
+                <div className="hero-metric-label">知识库分块</div>
               </div>
               <div className="hero-metric">
-                <div className="hero-metric-value">14+</div>
-                <div className="hero-metric-label">功能模块</div>
+                <div className="hero-metric-value">15</div>
+                <div className="hero-metric-label">管理模块</div>
               </div>
             </div>
           </div>
@@ -243,11 +255,11 @@ interface ArchLayer {
 }
 
 const ARCH_LAYERS: ArchLayer[] = [
-  { number: '01', name: '接入层 (Gateway)', desc: 'FastAPI 高性能异步服务 + WebSocket 实时双向通信 + APISIX 网关路由' },
-  { number: '02', name: '安全层 (Security)', desc: 'RBAC 四角色权限模型 + JWT 鉴权 + 输入检测/输出校验纵深防御' },
-  { number: '03', name: '编排层 (Orchestration)', desc: 'LangGraph DAG 工作流引擎 + 5 种对话路径自动路由 + 状态机管理' },
-  { number: '04', name: '能力层 (Capability)', desc: 'RAG 混合检索 + ReAct Agent 工具调用 + 三层记忆管理 + 多维评估' },
-  { number: '05', name: '数据层 (Data)', desc: 'Milvus 向量库 + PostgreSQL 持久化 + Redis 缓存 + MinIO 对象存储' },
+  { number: '01', name: '接入层', desc: 'HTTP 与 WebSocket 双通道，对话流走长连接推送，不必轮询。FastAPI 异步服务，APISIX 负责网关路由。' },
+  { number: '02', name: '安全层', desc: '五角色权限与 JWT 鉴权打底，叠加输入检测和输出校验。越权、注入、话题越界都在入口拦下，不进业务链路。' },
+  { number: '03', name: '编排层', desc: 'LangGraph 状态图编排对话，三类意图自动分流到 FAQ、技术排查、人工，节点顺序可按工作流定义重排。' },
+  { number: '04', name: '能力层', desc: '检索、工具调用、三层记忆、质量评估四类能力彼此解耦，任何一类都能单独替换，不影响其余链路。' },
+  { number: '05', name: '数据层', desc: '四类存储各司其职。PostgreSQL 存业务数据，Chroma 存语义向量，Redis 管会话与注册中心，MinIO 放上传文件。' },
 ]
 
 function ArchitectureSection() {
@@ -281,19 +293,19 @@ function ArchitectureSection() {
 // ============================================================
 
 interface CapItem {
-  icon: string
+  index: string
   title: string
   desc: string
-  color: 'teal' | 'purple' | 'blue' | 'amber'
+  tech: string
 }
 
 const CAPABILITIES: CapItem[] = [
-  { icon: '\u26A1', title: 'Agent 引擎', desc: 'LangGraph 编排多步骤推理，ReAct 思考-行动-观察循环，工具调用链路可追踪可调试', color: 'teal' },
-  { icon: '\uD83D\uDCDA', title: 'RAG 知识库', desc: 'Milvus 向量检索 + BM25 关键词 + RRF 融合排序，支持文档分片、命中测试与索引重建', color: 'purple' },
-  { icon: '\u2601', title: 'MCP 工具链', desc: '真实对接阿里云 ECS/RDS/SLB CloudMonitor API，查询生产资源状态与监控指标', color: 'blue' },
-  { icon: '\uD83D\uDEE1', title: '多租户 RBAC', desc: '四角色权限模型（超级管理员/管理员/操作员/访客），数据隔离到租户级别', color: 'amber' },
-  { icon: '\uD83D\uDCCA', title: '多维评估', desc: 'RAG 离线检索指标 + LLM-as-Judge 对话质量五维评分 + 幻觉检测机制', color: 'teal' },
-  { icon: '\uD83D\uDD17', title: '五种对话路径', desc: 'FAQ 直达 / 技术排查 / 人工转接 / FAQ 升级 RAG / RAG 转人工，自动路由编排', color: 'purple' },
+  { index: '01', title: '智能问答', desc: '常见问题直接答，设备故障走排查流程，每个结论都带原文出处和页码。', tech: 'LangGraph 状态图 + RAG 混合检索' },
+  { index: '02', title: '知识运营', desc: '文档上传即解析，按标题层级切块，支持命中测试、重建索引与权重调整。', tech: 'Chroma + BM25 + RRF 融合 + BGE 重排' },
+  { index: '03', title: '云资源查询', desc: '直接查生产环境的 ECS、RDS、SLB 和监控指标，不必在控制台之间来回切。', tech: 'MCP 协议 + 阿里云 OpenAPI' },
+  { index: '04', title: '权限与隔离', desc: '五种角色各管一段，数据按租户隔离，越权请求在入口就被拒绝。', tech: 'RBAC + JWT + 租户级检索过滤' },
+  { index: '05', title: '质量评估', desc: '离线检索指标与在线对话评分并行跑，幻觉单独检测并计入风险面板。', tech: 'LLM-as-Judge + 自定义指标集' },
+  { index: '06', title: '人机协同', desc: 'AI 拿不准时转人工，坐席带着完整上下文接手，处理完可回到自动流程。', tech: 'HITL 中断恢复 + 坐席工作台' },
 ]
 
 function CapabilitiesSection() {
@@ -310,9 +322,10 @@ function CapabilitiesSection() {
       <div className="capabilities-grid">
         {CAPABILITIES.map((cap, i) => (
           <div className="capability-card reveal" key={cap.title} style={{ transitionDelay: `${i * 60}ms` }}>
-            <div className={`capability-icon ${cap.color}`}>{cap.icon}</div>
+            <div className="capability-index">{cap.index}</div>
             <div className="capability-name">{cap.title}</div>
             <div className="capability-desc">{cap.desc}</div>
+            <div className="capability-tech">{cap.tech}</div>
           </div>
         ))}
       </div>
@@ -321,33 +334,164 @@ function CapabilitiesSection() {
 }
 
 // ============================================================
-// Metrics Section — Gradient numbers
+// Conversation Scenes — 三条真实路径
 // ============================================================
 
-interface Metric {
-  value: string
+interface Scene {
+  index: string
+  path: string
   label: string
+  question: string
+  action: string
+  result: string
 }
 
-const METRICS: Metric[] = [
-  { value: '94.2%', label: 'RAG 检索 Recall@10' },
-  { value: '<800ms', label: 'P95 端到端延迟' },
-  { value: '<2.1%', label: '幻觉率 (Hallucination)' },
-  { value: '5 层', label: '安全纵深防御' },
+const SCENES: Scene[] = [
+  {
+    index: '01',
+    path: 'FAQ',
+    label: '直接命中',
+    question: 'ThermoView T100 的测温范围是多少？',
+    action: '命中常识问答库，不触发检索与推理',
+    result: '−20℃ 至 500℃，约 2 秒返回',
+  },
+  {
+    index: '02',
+    path: 'RAG',
+    label: '混合检索',
+    question: '高低速报警怎么设置？',
+    action: '向量与 BM25 双路召回，重排后取前三块注入',
+    result: '三步操作说明 + 3 条原文引用',
+  },
+  {
+    index: '03',
+    path: 'HITL',
+    label: '兜底转人工',
+    question: 'XG-9000 冷却水报警怎么处理？',
+    action: '检索未覆盖，判定超出知识边界',
+    result: '带完整对话上下文转交坐席',
+  },
 ]
 
-function MetricsSection() {
+function SceneSection() {
   return (
-    <section className="metrics">
+    <section id="scenes" className="scenes">
       <div className="container" style={{ textAlign: 'center' }}>
-        <p className="section-label reveal">Performance</p>
-        <h2 className="section-title reveal">经过验证的核心指标</h2>
+        <p className="section-label reveal">Conversation Paths</p>
+        <h2 className="section-title reveal">同一个入口，三条不同的路</h2>
+        <p className="section-subtitle reveal">
+          系统先判断意图再决定走哪条链路，能答的直接答，答不了的转人工，每一步都留痕。
+        </p>
       </div>
-      <div className="metrics-grid">
-        {METRICS.map((m, i) => (
-          <div className="metric-card reveal" key={m.label} style={{ transitionDelay: `${i * 80}ms` }}>
-            <div className="metric-value">{m.value}</div>
-            <div className="metric-label">{m.label}</div>
+
+      <div className="scenes-grid">
+        {SCENES.map((sc, i) => (
+          <div className="scene-card reveal" key={sc.index} style={{ transitionDelay: `${i * 70}ms` }}>
+            <div className="scene-head">
+              <span className="scene-index">{sc.index}</span>
+              <span className="scene-path">{sc.path}</span>
+              <span className="scene-label">{sc.label}</span>
+            </div>
+            <div className="scene-question">{sc.question}</div>
+            <div className="scene-row">
+              <span className="scene-key">处理</span>
+              <span className="scene-val">{sc.action}</span>
+            </div>
+            <div className="scene-row">
+              <span className="scene-key">结果</span>
+              <span className="scene-val">{sc.result}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+// ============================================================
+// Console Modules — 十五个管理模块
+// ============================================================
+
+const MODULES = [
+  { key: 'dashboard', name: '仪表盘', desc: 'KPI 与趋势' },
+  { key: 'tickets', name: '工单看板', desc: '分派与流转' },
+  { key: 'customers', name: '客户管理', desc: '画像与时间线' },
+  { key: 'satisfaction', name: '满意度', desc: '评分与分布' },
+  { key: 'notifications', name: '通知中心', desc: '规则与触达' },
+  { key: 'sessions', name: '会话管理', desc: '实时与历史' },
+  { key: 'agent', name: '人工坐席', desc: '接管与协作' },
+  { key: 'knowledge', name: '知识库', desc: '分块与命中测试' },
+  { key: 'health', name: 'Agent 监控', desc: '健康与熔断' },
+  { key: 'workflow', name: '工作流', desc: 'DSL 编排' },
+  { key: 'evaluation', name: '评估管理', desc: '数据集与运行' },
+  { key: 'monitoring', name: '监控大屏', desc: '指标与告警' },
+  { key: 'rbac', name: '权限管理', desc: '角色与租户' },
+  { key: 'channels', name: '渠道管理', desc: '接入与配置' },
+  { key: 'config', name: '配置中心', desc: '热更新参数' },
+]
+
+function ModulesSection({ onNavigate }: { onNavigate: (key: string) => void }) {
+  return (
+    <section id="modules" className="modules">
+      <div className="container">
+        <div className="modules-head">
+          <div>
+            <p className="section-label reveal">Console</p>
+            <h2 className="section-title reveal">十五个管理模块</h2>
+          </div>
+          <p className="modules-note reveal">
+            从工单流转到知识运营，从权限配置到质量评估，坐席和管理员在同一个控制台完成全部操作。
+          </p>
+        </div>
+
+        <div className="modules-grid">
+          {MODULES.map((m) => (
+            <button
+              type="button"
+              className="module-cell"
+              key={m.key}
+              onClick={() => onNavigate(m.key)}
+              title={`打开${m.name}`}
+            >
+              <span className="module-name">{m.name}</span>
+              <span className="module-desc">{m.desc}</span>
+              <span className="module-arrow">&#8599;</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+// ============================================================
+// Engineering — 可查证的工程指标
+// ============================================================
+
+const ENGINEERING = [
+  { value: '68.6%', label: '单元测试覆盖率', note: 'pytest 并行执行，含检索与工作流回归用例' },
+  { value: '108', label: 'REST 接口', note: 'OpenAPI 自动生成，只读接口全量通过' },
+  { value: '五层', label: '安全纵深', note: '输入检测、编排护栏、Agent 约束、输出校验、审计' },
+  { value: '4', label: '容器服务', note: 'app / PostgreSQL / Redis / 监控栈，Compose 一键启动' },
+]
+
+function EngineeringSection() {
+  return (
+    <section className="engineering">
+      <div className="container" style={{ textAlign: 'center' }}>
+        <p className="section-label reveal">Engineering</p>
+        <h2 className="section-title reveal">工程实现</h2>
+        <p className="section-subtitle reveal">
+          以下数字都能在仓库里查证，不是估算值。
+        </p>
+      </div>
+
+      <div className="engineering-grid">
+        {ENGINEERING.map((e, i) => (
+          <div className="engineering-cell reveal" key={e.label} style={{ transitionDelay: `${i * 70}ms` }}>
+            <div className="engineering-value">{e.value}</div>
+            <div className="engineering-label">{e.label}</div>
+            <div className="engineering-note">{e.note}</div>
           </div>
         ))}
       </div>
@@ -367,11 +511,11 @@ interface DetailItem {
 const DETAILS: DetailItem[] = [
   {
     question: '检索精度如何保障？',
-    answer: <>采用 <code>向量语义检索 + BM25 关键词 + RRF 融合排序</code> 三路召回策略。Embedding 使用阿里百炼 text-embedding-v4（1024 维），文档经过语义分块确保上下文完整性。</>,
+    answer: <>采用 <code>向量语义检索 + BM25 关键词 + RRF 融合排序</code> 三路召回策略。Embedding 使用 bge-m3（本地 Ollama 部署，1024 维），文档按标题层级语义分块，保留章节路径用于溯源。</>,
   },
   {
     question: '记忆管理怎么做？',
-    answer: <>三层架构：<code>滑窗短期记忆</code>（Redis 优先，内存 fallback）、<code>LLM 摘要压缩</code>（自动提炼关键信息）、<code>向量长期记忆</code>（PG + Milvus 持久化）。三节点接入：entry → rag → reply。</>,
+    answer: <>三层架构：<code>滑窗短期记忆</code>（Redis 优先，不可用时回落进程内存）、<code>对话摘要压缩</code>（提炼前序关键信息）、<code>向量长期记忆</code>（PostgreSQL + Chroma 持久化）。三节点接入：entry → rag → reply。</>,
   },
   {
     question: '安全护栏有几层？',
@@ -379,11 +523,7 @@ const DETAILS: DetailItem[] = [
   },
   {
     question: '支持哪些 LLM？',
-    answer: <>核心使用阿里百炼 Qwen-Plus / Qwen-Max，兼容 OpenAI API 格式。Embedding 使用 text-embedding-v4。</>,
-  },
-  {
-    question: '如何降级？',
-    answer: <>所有关键组件均设计了 <code>自动降级</code> 机制：Redis 不可用时降级为进程内存，PostgreSQL 不可用时降级为 SQLite 本地文件存储。</>,
+    answer: <>默认本地 Ollama 运行 qwen2.5:7b，复杂任务可切 14B 级别模型；走 OpenAI 兼容协议，改一行配置即可换成百炼 Qwen-Plus。</>,
   },
 ]
 
@@ -432,8 +572,19 @@ function CTASection() {
           </p>
           <div className="cta-buttons">
             <button className="btn btn-primary" onClick={() => {
+              // 同首屏入口：浮窗只认 mousedown/mouseup，需派发完整事件序列
               const el = document.querySelector('.chat-toggle') as HTMLElement
-              el?.click()
+              if (el) {
+                const rect = el.getBoundingClientRect()
+                const opts = {
+                  bubbles: true,
+                  cancelable: true,
+                  clientX: rect.left + rect.width / 2,
+                  clientY: rect.top + rect.height / 2,
+                }
+                el.dispatchEvent(new MouseEvent('mousedown', opts))
+                document.dispatchEvent(new MouseEvent('mouseup', opts))
+              }
             }}>
               开始对话
             </button>
@@ -454,7 +605,7 @@ function CTASection() {
 // ============================================================
 
 function Footer() {
-  const techStack = ['Python / FastAPI', 'React 19 + TypeScript', 'LangGraph', 'Milvus + PostgreSQL', 'Docker Compose', '阿里云 API']
+  const techStack = ['Python / FastAPI', 'React 19 + TypeScript', 'LangGraph', 'Chroma + PostgreSQL', 'Docker Compose', '阿里云 API']
 
   return (
     <footer className="footer">
@@ -595,7 +746,7 @@ function AuthModal({
           <button className={`modal-tab ${activeTab === 'register' ? 'active' : ''}`} onClick={() => { setActiveTab('register'); setError('') }}>注册</button>
         </div>
 
-        {error && <div style={{ padding: '10px 14px', borderRadius: 'var(--radius-sm)', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', color: '#ef4444', fontSize: 13, marginBottom: 16 }}>{error}</div>}
+        {error && <div style={{ padding: '10px 14px', borderRadius: 'var(--radius-sm)', background: 'rgba(255, 255, 255, 0.037)', border: '1px solid rgba(255, 255, 255, 0.093)', color: '#ffffff', fontSize: 13, marginBottom: 16 }}>{error}</div>}
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
@@ -736,7 +887,7 @@ function ProfileModal({
           ))}
         </div>
 
-        <button className="btn btn-ghost" style={{ marginTop: 24, width: '100%', justifyContent: 'center', color: '#ef4444', borderColor: 'rgba(239,68,68,0.2)' }}
+        <button className="btn btn-ghost" style={{ marginTop: 24, width: '100%', justifyContent: 'center', color: '#ffffff', borderColor: 'rgba(255, 255, 255, 0.093)' }}
           onClick={() => { onClose(); onLogout() }}>
           退出登录
         </button>
@@ -1322,10 +1473,15 @@ function App() {
     return h || '/'
   })
 
-  // Dark mode by default in v2
-  const [theme, setTheme] = useState<'light' | 'dark'>(
-    () => (localStorage.getItem('theme') as 'light' | 'dark') || 'dark'
-  )
+  // 默认浅色（白底黑字）。旧版本会把 dark 写进 localStorage，
+  // 这里用一次性标记做迁移，之后仍尊重用户手动切换的结果。
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    if (!localStorage.getItem('theme_scheme_v3')) {
+      localStorage.setItem('theme_scheme_v3', '1')
+      return 'light'
+    }
+    return (localStorage.getItem('theme') as 'light' | 'dark') || 'light'
+  })
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark')
@@ -1390,9 +1546,11 @@ function App() {
       <div className="landing-page">
         <Navigation onAdminClick={() => navigateTo('/admin')} user={user} onLoginClick={() => setAuthModalOpen(true)} onLogout={handleLogout} onProfileClick={() => setProfileModalOpen(true)} />
         <HeroSection />
-        <ArchitectureSection />
+        <SceneSection />
         <CapabilitiesSection />
-        <MetricsSection />
+        <ModulesSection onNavigate={(key) => navigateTo('/admin/' + key)} />
+        <ArchitectureSection />
+        <EngineeringSection />
         <TechDetailsSection />
         <CTASection />
         <Footer />

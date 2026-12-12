@@ -1093,6 +1093,110 @@ _LEXICAL_STOP_BIGRAMS = frozenset(
 )
 
 
+# ======================================================================
+# 非业务输入通道（2026-11-16）
+# ----------------------------------------------------------------------
+# 背景：kb_call_mode=always 下所有输入都会强制预检索并进入 ReAct，
+# 寒暄与无效输入也不例外。7B 在缺少可用资料时，容易把工具调用的 JSON
+# 骨架直接当成正文输出，用户看到的是 {"name":"set_alarm","arguments":{...}}
+# 这类脏文本。这里在检索前用零成本规则拦掉明确的非业务输入，
+# 并在输出侧增加工具调用泄露检测，两者共同兜住这条失败路径。
+# ======================================================================
+_GREETING_TOKENS = (
+    "你好",
+    "您好",
+    "hi",
+    "hello",
+    "嗨",
+    "在吗",
+    "在不",
+    "早上好",
+    "晚上好",
+)
+_THANKS_TOKENS = ("谢谢", "感谢", "多谢", "thank")
+_FAREWELL_TOKENS = ("再见", "拜拜", "bye", "88", "晚安")
+
+_SMALL_TALK_GREETING = (
+    "你好！我是设备技术支持小助手，可以帮您处理设备使用、故障排查与保养校准问题。"
+    "请描述一下设备型号和具体现象，我马上帮您看～"
+)
+_SMALL_TALK_THANKS = "不客气！设备使用中还有其他问题，随时问我～"
+_SMALL_TALK_FAREWELL = "再见！祝您设备使用顺利，有问题随时回来找我～"
+_EMPTY_INPUT_REPLY = (
+    "我在的。您可以描述一下设备型号、故障代码或具体现象，"
+    "比如「T100 怎么校准」或「F02 报错怎么处理」～"
+)
+
+# 工具调用骨架的特征。正常中文回答不会出现这些片段，
+# 命中任意一条即可判定为模型输出格式崩坏。
+_TOOL_LEAK_PATTERNS = (
+    r'"name"\s*:\s*"[A-Za-z_][A-Za-z0-9_]*"\s*,\s*"arguments"',
+    r'"arguments"\s*:\s*\{',
+    r'\{\s*"json"\s*:',
+    r'"tool_calls"\s*:',
+)
+
+
+def _non_business_reply(text: str) -> str | None:
+    """识别寒暄与无效输入，命中时返回话术，否则返回 None。
+
+    判据刻意收窄：先剥离标点空白，再看残余实质内容的长度。
+    「你好，T100 怎么校准」这类带型号的真问题不会命中。
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return _EMPTY_INPUT_REPLY
+
+    core = re.sub(r"[\s\W_]+", "", raw)
+    if len(core) <= 1:
+        return _EMPTY_INPUT_REPLY
+    if core.isdigit() and len(core) <= 6:
+        return _EMPTY_INPUT_REPLY
+
+    lowered = raw.lower()
+    for token in _THANKS_TOKENS:
+        if token in lowered and len(core) <= 8:
+            return _SMALL_TALK_THANKS
+    for token in _FAREWELL_TOKENS:
+        if token in lowered and len(core) <= 8:
+            return _SMALL_TALK_FAREWELL
+    for token in _GREETING_TOKENS:
+        if token in lowered and len(core) <= 8:
+            return _SMALL_TALK_GREETING
+    return None
+
+
+def _looks_like_tool_call_leak(text: str) -> bool:
+    """判断输出是否泄露了工具调用的 JSON 骨架。"""
+    if not text:
+        return False
+    return any(re.search(p, text, flags=re.DOTALL) for p in _TOOL_LEAK_PATTERNS)
+
+
+def _fallback_answer_from_docs(docs) -> str:
+    """输出作废后，用已召回的首篇文档拼一个可读摘要。
+
+    只在首篇相似度足够高时使用，避免把无关内容包装成答案。
+    """
+    if not docs:
+        return ""
+    top = docs[0]
+    meta = getattr(top, "metadata", None) or {}
+    sim = meta.get("vector_similarity")
+    if sim is not None:
+        try:
+            if float(sim) < 0.5:
+                return ""
+        except (TypeError, ValueError):
+            pass
+    text = getattr(top, "page_content", "") or ""
+    text = re.sub(r"\[Contains tables\]|\[表格[^\]]*\]", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) < 20:
+        return ""
+    return f"根据知识库资料：{text[:120]}…如果需要更完整的步骤，可以告诉我具体型号。"
+
+
 def query_corpus_bigram_overlap(query: str, docs: list) -> float:
     """query 实词在召回文档全文中的 2-gram 命中率，用于库外确定性判定。
 
@@ -1430,6 +1534,31 @@ def rag_node(
             "has_reflected": True,
         }
 
+    # ------------------------------------------------------------------
+    # 非业务输入分流：寒暄与无效输入不进检索、不进 ReAct。
+    # 放在话题护栏之后、预检索之前，零 embedding 开销。
+    # 背景：always 模式会无条件预检索并起 Agent，7B 在无资料时容易把
+    # 工具调用骨架输出成正文，这条通道让最轻的输入走最轻的路径。
+    # ------------------------------------------------------------------
+    small_talk = _non_business_reply(content)
+    if small_talk:
+        logger.info("非业务输入分流：%s", content[:40])
+        return {
+            "needs_human": False,
+            "tool_sourced": False,
+            "final_response": small_talk,
+            "retrieved_docs": [],
+            "quality_score": 0.9,
+            "answer_status": "answered",
+            "kb_call_mode": mode,
+            "retrieval_decided_by": "small_talk",
+            "retrieval_count": 0,
+            "answer_path": "small_talk",
+            "safety_guard_topic": "",
+            # 话术本身是成品，跳过 reflect 的二次 LLM 改写
+            "has_reflected": True,
+        }
+
     if retriever is not None:
         if mode == MODE_ALWAYS:
             try:
@@ -1653,6 +1782,18 @@ def rag_node(
     # 4. 再次检查：如果输出看起来还是 ReAct 格式，直接清空
     if _looks_like_react_output(output):
         output = ""
+
+    # 5. 工具调用骨架泄露：7B 偶发把 {"name":...,"arguments":{...}} 当成正文
+    #    输出（多见于工具参数格式错误、模型反复重试同一动作时）。这类文本
+    #    对用户没有任何价值，直接作废；有高分资料就用资料摘要兜底，
+    #    否则保留空串，交给 reply_node 的统一话术收口。
+    if _looks_like_tool_call_leak(output):
+        logger.warning(
+            "工具调用骨架泄露，作废原输出 question=%s raw=%s",
+            content[:40],
+            output[:120].replace("\n", " "),
+        )
+        output = _fallback_answer_from_docs(pre_retrieved_docs)
 
     # 🔧 资源工具结果优先：模型对工具返回的自然语言包装常出现「重复编号 + 缺空格」
     # 的畸形输出，且不可靠；而工具原始返回（[查询完成] 共 N 个资源…）本身结构清晰、

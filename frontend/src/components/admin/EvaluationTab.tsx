@@ -60,8 +60,8 @@ export function EvaluationTab({ token, hasPermission }: { token: string; hasPerm
       <div className="metrics-grid">
         <StatCard label="数据集总数" value={String(datasets.length)} />
         <StatCard label="评估运行总数" value={String(runs.length)} />
-        <StatCard label="运行中" value={String(runs.filter(r => r.status === 'running').length)} color="#f59e0b" />
-        <StatCard label="已完成" value={String(runs.filter(r => r.status === 'completed').length)} color="#10b981" />
+        <StatCard label="运行中" value={String(runs.filter(r => r.status === 'running').length)} color="var(--text-h)" />
+        <StatCard label="已完成" value={String(runs.filter(r => r.status === 'completed').length)} color="var(--text-h)" />
       </div>
 
       <div className="health-controls">

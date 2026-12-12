@@ -132,8 +132,8 @@ export function CustomersTab({ token, hasPermission }: { token: string; hasPermi
               <h4>编辑信息</h4>
               <div className="edit-grid">
                 <div className="edit-field">
-                  <label>标签（逗号分隔）</label>
-                  <input type="text" value={tagInput} onChange={e => setTagInput(e.target.value)} className="filter-input" />
+                  <label>标签</label>
+                  <input type="text" value={tagInput} onChange={e => setTagInput(e.target.value)} className="filter-input" placeholder="多个标签用逗号分隔" />
                   <button className="btn-primary-small" onClick={saveTags} disabled={saving}>保存标签</button>
                 </div>
                 <div className="edit-field">

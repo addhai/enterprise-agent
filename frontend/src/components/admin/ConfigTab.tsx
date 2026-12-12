@@ -110,8 +110,8 @@ export function ConfigTab({ token, hasPermission }: { token: string; hasPermissi
       <div className="metrics-grid">
         <StatCard label="配置分类" value={String(categories.length)} />
         <StatCard label="Feature Flag 总数" value={String(flags.length)} />
-        <StatCard label="已启用 Flag" value={String(flags.filter(f => f.enabled).length)} color="#10b981" />
-        <StatCard label="已修改字段" value={String(categories.flatMap(c => c.fields).filter(f => !f.is_sensitive && !f.is_default).length)} color="#f59e0b" />
+        <StatCard label="已启用 Flag" value={String(flags.filter(f => f.enabled).length)} color="var(--text-h)" />
+        <StatCard label="已修改字段" value={String(categories.flatMap(c => c.fields).filter(f => !f.is_sensitive && !f.is_default).length)} color="var(--text-h)" />
       </div>
 
       <div className="health-controls">

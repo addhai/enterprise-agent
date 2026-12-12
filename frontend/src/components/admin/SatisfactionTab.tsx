@@ -36,11 +36,11 @@ export function SatisfactionTab({ token }: { token: string }) {
   return (
     <div>
       <div className="metrics-grid">
-        <StatCard label="CSAT（满意率）" value={`${csat}%`} color="#2dd4a0" />
-        <StatCard label="NPS（净推荐值）" value={String(nps)} color="#60a5fa" />
-        <StatCard label="平均评分" value={avg.toFixed(2)} color="#fbbf24" />
-        <StatCard label="评价总数" value={String(total)} color="#aa3bff" />
-        <StatCard label="差评待跟进" value={String(negativePending)} color={negativePending > 0 ? '#f87171' : undefined} />
+        <StatCard label="CSAT（满意率）" value={`${csat}%`} color="var(--text-h)" />
+        <StatCard label="NPS（净推荐值）" value={String(nps)} color="var(--text-h)" />
+        <StatCard label="平均评分" value={avg.toFixed(2)} color="var(--text-h)" />
+        <StatCard label="评价总数" value={String(total)} color="var(--text-h)" />
+        <StatCard label="差评待跟进" value={String(negativePending)} color={negativePending > 0 ? 'var(--text-h)' : undefined} />
       </div>
 
       <div className="sessions-container" style={{ marginTop: 16 }}>

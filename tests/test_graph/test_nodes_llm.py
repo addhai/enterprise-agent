@@ -587,8 +587,12 @@ def test_kb_mode_smart_rule_short_circuit_zero_retrieval(llm_env, monkeypatch):
     retriever = _RecordingRetriever([Document(page_content="x", metadata={})])
     _install_recording_agent(monkeypatch)
 
+    # 2026-11-16 非业务输入分流上线后，「你好」在检索前就被 small_talk 通道
+    # 拦掉（answer_path=small_talk），不再进入 call_policy 的寒暄规则短路。
+    # 改用同样属于 call_policy 寒暄词表、但不触发 small_talk 的「辛苦了」，
+    # 继续覆盖 smart 模式 A 段 rule 短路零检索这条路径。
     res = rag_node(
-        _state("你好", tenant_id="default"), user_id="u", retriever=retriever
+        _state("辛苦了", tenant_id="default"), user_id="u", retriever=retriever
     )
 
     assert res["retrieval_decided_by"] == "rule"
@@ -1164,8 +1168,10 @@ def test_direct_answer_smart_rule_never_enters_bypass(llm_env, monkeypatch):
     agent_cls = _install_recording_agent(monkeypatch)
     retriever = _RecordingRetriever([])
 
+    # 「辛苦了」仍在 call_policy 寒暄词表内，但不走 small_talk 分流，
+    # 以便覆盖 smart 模式 A 段 rule 短路（见同文件上方用例的说明）。
     res = rag_node(
-        _state("你好", tenant_id="default"), user_id="u", retriever=retriever
+        _state("辛苦了", tenant_id="default"), user_id="u", retriever=retriever
     )
 
     assert res["retrieval_decided_by"] == "rule"

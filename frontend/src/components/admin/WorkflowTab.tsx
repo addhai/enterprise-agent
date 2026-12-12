@@ -90,8 +90,8 @@ export function WorkflowTab({ token, hasPermission }: { token: string; hasPermis
     <div>
       <div className="metrics-grid">
         <StatCard label="工作流总数" value={String(workflows.length)} />
-        <StatCard label="已发布" value={String(workflows.filter(w => w.is_published).length)} color="#10b981" />
-        <StatCard label="默认工作流" value={String(workflows.filter(w => w.is_default).length)} color="#3b82f6" />
+        <StatCard label="已发布" value={String(workflows.filter(w => w.is_published).length)} color="var(--text-h)" />
+        <StatCard label="默认工作流" value={String(workflows.filter(w => w.is_default).length)} color="var(--text-h)" />
         <StatCard label="节点类型" value={String(nodeTypes.length)} />
       </div>
 

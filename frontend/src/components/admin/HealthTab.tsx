@@ -56,8 +56,7 @@ export function HealthTab({ token }: { token: string }) {
     }
   }
 
-  const statusColor = (s: string) => s === 'online' ? '#10b981' : '#ef4444'
-  const circuitColor = (s: string) => s === 'closed' ? '#10b981' : s === 'half_open' ? '#f59e0b' : '#ef4444'
+  const circuitColor = (s: string) => s === 'closed' ? 'var(--text-h)' : s === 'half_open' ? 'var(--text-h)' : 'var(--text-h)'
   const circuitLabel = (s: string) => s === 'closed' ? '正常' : s === 'half_open' ? '半开' : '已断开'
 
   if (loading) return <div className="admin-loading">加载健康状态...</div>
@@ -69,8 +68,8 @@ export function HealthTab({ token }: { token: string }) {
       {/* 顶部统计 */}
       <div className="metrics-grid">
         <StatCard label="Agent 总数" value={String(status.total_agents)} />
-        <StatCard label="在线" value={String(status.online_agents)} color="#10b981" />
-        <StatCard label="离线" value={String(status.offline_agents)} color="#ef4444" />
+        <StatCard label="在线" value={String(status.online_agents)} color="var(--text-h)" />
+        <StatCard label="离线" value={String(status.offline_agents)} color="var(--text-h)" />
         <StatCard label="心跳阈值(秒)" value={String(status.threshold_seconds)} />
         <StatCard label="扫描间隔(秒)" value={String(status.scan_interval_seconds)} />
         <StatCard label="主动探活" value={status.probe_enabled ? '开启' : '关闭'} />
@@ -97,58 +96,55 @@ export function HealthTab({ token }: { token: string }) {
         {status.agents.length === 0 ? (
           <EmptyState icon={<IconServer />} title="暂无注册 Agent" desc="Agent 服务启动后将自动出现在此处" />
         ) : (
-          <div className="health-agent-grid">
-            {status.agents.map(a => (
-              <div key={a.agent_id} className={`health-agent-card status-${a.status}`}>
-                <div className="health-agent-header">
-                  <div className="health-agent-name">{a.name}</div>
-                  <span
-                    className="health-status-badge"
-                    style={{ background: statusColor(a.status), color: '#fff' }}
-                  >
-                    ● {a.status === 'online' ? '在线' : '离线'}
-                  </span>
-                </div>
-                <div className="health-agent-id">{a.agent_id}</div>
-                <div className="health-agent-meta">
-                  <div className="meta-row">
-                    <span className="meta-label">URL</span>
-                    <span className="meta-value" title={a.url}>{a.url}</span>
-                  </div>
-                  <div className="meta-row">
-                    <span className="meta-label">心跳年龄</span>
-                    <span className="meta-value">{a.last_heartbeat_age_sec} 秒</span>
-                  </div>
-                  <div className="meta-row">
-                    <span className="meta-label">熔断状态</span>
-                    <span
-                      className="meta-value circuit-state"
-                      style={{ color: circuitColor(a.circuit_state) }}
+          <table className="health-table">
+            <thead>
+              <tr>
+                <th>Agent</th>
+                <th>状态</th>
+                <th>服务地址</th>
+                <th>心跳</th>
+                <th>熔断</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {status.agents.map(a => (
+                <tr key={a.agent_id}>
+                  <td>
+                    <div className="agent-name">{a.name}</div>
+                    <div className="agent-id">{a.agent_id}</div>
+                  </td>
+                  <td>
+                    <span className={`status-dot ${a.status === 'online' ? 'online' : 'offline'}`} />
+                    {a.status === 'online' ? '在线' : '离线'}
+                  </td>
+                  <td className="cell-mono">{a.url}</td>
+                  <td className="cell-mono">{a.last_heartbeat_age_sec}s</td>
+                  <td>
+                    {circuitLabel(a.circuit_state)}
+                    <span className="cell-dim"> ({a.failures})</span>
+                  </td>
+                  <td className="cell-actions">
+                    <button
+                      className="btn-secondary-small"
+                      onClick={() => handleHeartbeat(a.agent_id)}
+                      disabled={actingAgent === a.agent_id}
                     >
-                      {circuitLabel(a.circuit_state)} ({a.failures} 失败)
-                    </span>
-                  </div>
-                </div>
-                <div className="health-agent-actions">
-                  <button
-                    className="btn-secondary-small"
-                    onClick={() => handleHeartbeat(a.agent_id)}
-                    disabled={actingAgent === a.agent_id}
-                  >
-                    <><IconHeart /> 上报心跳</>
-                  </button>
-                  <DisabledButton
-                    className="btn-secondary-small"
-                    onClick={() => handleResetCircuit(a.agent_id)}
-                    disabled={actingAgent === a.agent_id || a.circuit_state === 'closed'}
-                    disabledReason={a.circuit_state === 'closed' ? '熔断器正常，无需重置' : undefined}
-                  >
-                    <IconWrench /> 重置熔断
-                  </DisabledButton>
-                </div>
-              </div>
-            ))}
-          </div>
+                      <><IconHeart /> 上报心跳</>
+                    </button>
+                    <DisabledButton
+                      className="btn-secondary-small"
+                      onClick={() => handleResetCircuit(a.agent_id)}
+                      disabled={actingAgent === a.agent_id || a.circuit_state === 'closed'}
+                      disabledReason={a.circuit_state === 'closed' ? '熔断器正常，无需重置' : undefined}
+                    >
+                      <IconWrench /> 重置熔断
+                    </DisabledButton>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
       </div>
 

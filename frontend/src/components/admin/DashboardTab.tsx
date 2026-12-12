@@ -37,18 +37,18 @@ export function DashboardTab({ token }: { token: string }) {
   return (
     <div>
       <div className="metrics-grid">
-        <StatCard label="总会话" value={String(kpi.sessions.total)} />
-        <StatCard label="今日活跃" value={String(kpi.sessions.active_today)} />
-        <StatCard label="今日新建" value={String(kpi.sessions.today_new)} />
-        <StatCard label="待人工接入" value={String(kpi.sessions.waiting_human)} color="#f59e0b" />
-        <StatCard label="人工服务中" value={String(kpi.sessions.human_chat)} color="#667eea" />
-        <StatCard label="AI 解决率" value={kpi.sessions.ai_resolution_rate > 0 ? `${kpi.sessions.ai_resolution_rate}%` : '--'} color="#22c55e" />
-        <StatCard label="平均轮数" value={kpi.sessions.avg_turns > 0 ? String(kpi.sessions.avg_turns) : '--'} color="#a855f7" />
-        <StatCard label="待处理工单" value={String(kpi.tickets.open)} color="#ef4444" />
-        <StatCard label="未分配工单" value={String(kpi.tickets.unassigned)} color="#f97316" />
-        <StatCard label="满意度均分" value={kpi.satisfaction.avg_score > 0 ? String(kpi.satisfaction.avg_score) : '--'} color="#14b8a6" />
-        <StatCard label="客户总数" value={String(kpi.customers.total)} />
-        <StatCard label="今日活跃客户" value={String(kpi.customers.active_today)} />
+        <StatCard label="总会话" value={String(kpi.sessions.total)} onClick={() => { window.location.hash = '#/admin/sessions' }} />
+        <StatCard label="今日活跃" value={String(kpi.sessions.active_today)} onClick={() => { window.location.hash = '#/admin/sessions' }} />
+        <StatCard label="今日新建" value={String(kpi.sessions.today_new)} onClick={() => { window.location.hash = '#/admin/sessions' }} />
+        <StatCard label="待人工接入" value={String(kpi.sessions.waiting_human)} color="var(--text-h)" onClick={() => { window.location.hash = '#/admin/agent' }} />
+        <StatCard label="人工服务中" value={String(kpi.sessions.human_chat)} color="var(--text-h)" onClick={() => { window.location.hash = '#/admin/agent' }} />
+        <StatCard label="AI 解决率" value={kpi.sessions.ai_resolution_rate > 0 ? `${kpi.sessions.ai_resolution_rate}%` : '--'} color="var(--text-h)" hint="按会话是否由 AI 独立闭环统计，暂不支持下钻" />
+        <StatCard label="平均轮数" value={kpi.sessions.avg_turns > 0 ? String(kpi.sessions.avg_turns) : '--'} color="var(--text-h)" hint="单次会话的平均对话轮次，暂不支持下钻" />
+        <StatCard label="待处理工单" value={String(kpi.tickets.open)} color="var(--text-h)" onClick={() => { window.location.hash = '#/admin/tickets' }} />
+        <StatCard label="未分配工单" value={String(kpi.tickets.unassigned)} color="var(--text-h)" onClick={() => { window.location.hash = '#/admin/tickets' }} />
+        <StatCard label="满意度均分" value={kpi.satisfaction.avg_score > 0 ? String(kpi.satisfaction.avg_score) : '--'} color="var(--text-h)" onClick={() => { window.location.hash = '#/admin/satisfaction' }} />
+        <StatCard label="客户总数" value={String(kpi.customers.total)} onClick={() => { window.location.hash = '#/admin/customers' }} />
+        <StatCard label="今日活跃客户" value={String(kpi.customers.active_today)} onClick={() => { window.location.hash = '#/admin/customers' }} />
       </div>
 
       <div className="dashboard-section">

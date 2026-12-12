@@ -55,7 +55,7 @@ export function MonitoringTab({ token }: { token: string }) {
     risk?.low_quality_rate ?? 0,
     risk?.unresolved_rate ?? 0,
   )
-  const riskLevel = riskScore > 0.5 ? { label: '高危', color: '#ef4444' } : riskScore > 0.2 ? { label: '预警', color: '#f59e0b' } : { label: '健康', color: '#10b981' }
+  const riskLevel = riskScore > 0.5 ? { label: '高危', color: 'var(--text-h)' } : riskScore > 0.2 ? { label: '预警', color: 'var(--text-h)' } : { label: '健康', color: 'var(--text-h)' }
 
   const safetyEvents = risk?.safety_events || all?.safety_events || {}
 
@@ -91,10 +91,10 @@ export function MonitoringTab({ token }: { token: string }) {
       <div className="metrics-grid">
         <StatCard label="累计请求" value={num(all?.total_requests)} />
         <StatCard label="会话总数" value={num(all?.total_sessions)} />
-        <StatCard label="已解决" value={num(all?.resolved)} color="#10b981" />
-        <StatCard label="未解决" value={num(all?.unresolved)} color={all && all.unresolved > 0 ? '#f59e0b' : undefined} />
-        <StatCard label="解决率" value={pct(all?.resolution_rate)} color="#10b981" />
-        <StatCard label="转人工率" value={pct(all?.escalation_rate)} color="#f59e0b" />
+        <StatCard label="已解决" value={num(all?.resolved)} color="var(--text-h)" />
+        <StatCard label="未解决" value={num(all?.unresolved)} color={all && all.unresolved > 0 ? 'var(--text-h)' : undefined} />
+        <StatCard label="解决率" value={pct(all?.resolution_rate)} color="var(--text-h)" />
+        <StatCard label="转人工率" value={pct(all?.escalation_rate)} color="var(--text-h)" />
         <StatCard label="平均轮次" value={num(all?.avg_turns)} />
         <StatCard label="平均时延(ms)" value={num(all?.avg_latency_ms)} />
       </div>
@@ -102,19 +102,19 @@ export function MonitoringTab({ token }: { token: string }) {
       {/* 质量指标 */}
       <h3 className="detail-title" style={{ marginTop: 18 }}>✨ 质量指标</h3>
       <div className="metrics-grid">
-        <StatCard label="平均质量分" value={num(all?.avg_quality_score)} color="#6366f1" />
-        <StatCard label="低风险回复占比" value={pct(risk ? 1 - risk.low_quality_rate : null)} color="#10b981" />
+        <StatCard label="平均质量分" value={num(all?.avg_quality_score)} color="var(--text-h)" />
+        <StatCard label="低风险回复占比" value={pct(risk ? 1 - risk.low_quality_rate : null)} color="var(--text-h)" />
       </div>
 
       {/* 风险指标 */}
       <h3 className="detail-title" style={{ marginTop: 18 }}>🛡️ 风险指标</h3>
       <div className="metrics-grid">
-        <StatCard label="低质量回复率" value={pct(risk?.low_quality_rate)} color={risk && risk.low_quality_rate > 0.2 ? '#ef4444' : '#10b981'} />
-        <StatCard label="未解决率" value={pct(risk?.unresolved_rate)} color={risk && risk.unresolved_rate > 0.2 ? '#f59e0b' : '#10b981'} />
-        <StatCard label="Prompt 注入拦截" value={num(risk?.prompt_injections_blocked ?? all?.prompt_injections_blocked)} color="#ef4444" />
-        <StatCard label="安全违规" value={num(risk?.safety_violations ?? all?.safety_violations)} color="#ef4444" />
-        <StatCard label="幻觉检测" value={num(risk?.hallucinations_detected ?? all?.hallucinations_detected)} color="#f59e0b" />
-        <StatCard label="幻觉拦截" value={num(risk?.hallucinations_blocked ?? all?.hallucinations_blocked)} color="#10b981" />
+        <StatCard label="低质量回复率" value={pct(risk?.low_quality_rate)} color={risk && risk.low_quality_rate > 0.2 ? 'var(--text-h)' : 'var(--text-h)'} />
+        <StatCard label="未解决率" value={pct(risk?.unresolved_rate)} color={risk && risk.unresolved_rate > 0.2 ? 'var(--text-h)' : 'var(--text-h)'} />
+        <StatCard label="Prompt 注入拦截" value={num(risk?.prompt_injections_blocked ?? all?.prompt_injections_blocked)} color="var(--text-h)" />
+        <StatCard label="安全违规" value={num(risk?.safety_violations ?? all?.safety_violations)} color="var(--text-h)" />
+        <StatCard label="幻觉检测" value={num(risk?.hallucinations_detected ?? all?.hallucinations_detected)} color="var(--text-h)" />
+        <StatCard label="幻觉拦截" value={num(risk?.hallucinations_blocked ?? all?.hallucinations_blocked)} color="var(--text-h)" />
       </div>
       {Object.keys(safetyEvents).length > 0 && (
         <div className="monitor-events">
@@ -131,13 +131,13 @@ export function MonitoringTab({ token }: { token: string }) {
         <StatCard
           label="数据库"
           value={sys?.database?.reachable ? '可达' : '不可达'}
-          color={sys?.database?.reachable ? '#10b981' : '#ef4444'}
+          color={sys?.database?.reachable ? 'var(--text-h)' : 'var(--text-h)'}
         />
         <StatCard label="DB 后端" value={sys?.database?.backend || '-'} />
         <StatCard label="CPU 占用" value={sys?.cpu_percent == null ? 'N/A' : `${sys.cpu_percent.toFixed(1)}%`} />
         <StatCard label="内存占用" value={sys?.memory_percent == null ? 'N/A' : `${sys.memory_percent.toFixed(1)}%`} />
-        <StatCard label="活跃会话" value={num(sys?.active_sessions)} color="#6366f1" />
-        <StatCard label="在线坐席" value={num(sys?.online_agents)} color="#10b981" />
+        <StatCard label="活跃会话" value={num(sys?.active_sessions)} color="var(--text-h)" />
+        <StatCard label="在线坐席" value={num(sys?.online_agents)} color="var(--text-h)" />
         <StatCard label="进程 PID" value={num(sys?.pid)} />
       </div>
       {sys?.sessions_by_mode && Object.keys(sys.sessions_by_mode).length > 0 && (

@@ -39,6 +39,19 @@ export default function AdminDashboard({ user, token, onLoginClick, onBack }: Pr
     return 'dashboard'
   })
 
+  // 同一页面内 hash 变化时也要切 tab，
+  // 否则从模块墙第二次进入、或浏览器前进后退都会停在旧页。
+  useEffect(() => {
+    const onHashChange = () => {
+      const m = window.location.hash.match(/^#\/admin\/(\w+)$/)
+      if (m && TABS.find(t => t.key === m[1])) {
+        setActiveTab(m[1] as TabKey)
+      }
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
+
   useEffect(() => {
     setRbac(null)
     setRbacError('')
@@ -50,16 +63,28 @@ export default function AdminDashboard({ user, token, onLoginClick, onBack }: Pr
     setRbacLoading(true)
     fetch('/api/v1/rbac/me/permissions', { headers: { Authorization: `Bearer ${token}` } })
       .then(async r => {
-        if (r.status === 401 || r.status === 403) {
+        if (r.status === 401) {
           setLoginRequired(true)
-          throw new ApiError(r.status, '登录已过期或权限不足')
+          throw new ApiError(r.status, '登录已过期，请重新登录')
+        }
+        if (r.status === 403) {
+          // 403 有两种成因：默认密码未修改、角色权限不足。
+          // 前者不是登录问题，提示必须准确，否则用户会反复登录。
+          const body = await r.clone().json().catch(() => null)
+          const code = body?.detail?.code
+          if (code === 'PASSWORD_CHANGE_REQUIRED') {
+            throw new ApiError(r.status, '账号仍在使用默认密码，请先修改密码后再进入后台')
+          }
+          setLoginRequired(true)
+          throw new ApiError(r.status, '当前账号无权访问管理后台')
         }
         if (!r.ok) throw new ApiError(r.status, '获取权限失败')
         return r.json()
       })
       .then((data: RbacInfo) => setRbac(data))
       .catch(err => {
-        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        // 只有 401 静默（已切换到登录引导），403 需要把原因显示出来
+        if (err instanceof ApiError && err.status === 401) {
           return
         }
         setRbacError(err instanceof Error ? err.message : '获取权限失败')

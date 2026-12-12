@@ -139,7 +139,7 @@ export function SessionsTab({ token }: { token: string }) {
             <div className="route-branch">
               <span className="route-edge tool" />
               <div className="route-card">
-                <div className="route-card-name" style={{ color: '#fbbf24' }}>③ Tool 工具调用</div>
+                <div className="route-card-name" style={{ color: 'var(--text-h)' }}>③ Tool 工具调用</div>
                 <div className="route-card-desc">调用真实云 API（ECS/RDS/SLB/Redis/云监控）查询或诊断</div>
               </div>
             </div>
@@ -153,7 +153,7 @@ export function SessionsTab({ token }: { token: string }) {
             <div className="route-branch">
               <span className="route-edge human" />
               <div className="route-card">
-                <div className="route-card-name" style={{ color: '#f87171' }}>⑤ Human 转人工</div>
+                <div className="route-card-name" style={{ color: 'var(--text-h)' }}>⑤ Human 转人工</div>
                 <div className="route-card-desc">低置信 / 高风险 / 用户要求，转接坐席工作台</div>
               </div>
             </div>

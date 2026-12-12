@@ -7,64 +7,76 @@
 
 /* === ROOT: Light Mode (kept for compatibility, but dark is default UI) === */
 :root {
-  /* Core surfaces */
-  --bg-deep: #fafafa;
+  /* Core surfaces: pure white */
+  --bg-deep: #ffffff;
   --bg-primary: #ffffff;
-  --bg-secondary: #f8fafc;
-  --bg-glass: rgba(0, 0, 0, 0.02);
-  --bg-glass-hover: rgba(0, 0, 0, 0.05);
+  --bg-secondary: #ffffff;
+  --bg-glass: rgba(0, 0, 0, 0.03);
+  --bg-glass-hover: rgba(0, 0, 0, 0.06);
 
-  /* Text hierarchy */
-  --text-h: #0a0a0f;
-  --text-primary: #1a1a2e;
-  --text-secondary: #6b7280;
-  --text-muted: #9ca3af;
-  --text-dim: #d1d5db;
+  /* Text hierarchy: black, with alpha carrying the hierarchy */
+  --text-h: #000000;
+  --text-primary: #000000;
+  --text-secondary: rgba(0, 0, 0, 0.62);
+  --text-muted: rgba(0, 0, 0, 0.42);
+  --text-dim: rgba(0, 0, 0, 0.16);
 
   /* Borders */
-  --border-subtle: rgba(0, 0, 0, 0.06);
-  --border-light: rgba(0, 0, 0, 0.1);
-  --border-glass: rgba(0, 0, 0, 0.08);
+  --border-subtle: rgba(0, 0, 0, 0.10);
+  --border-light: rgba(0, 0, 0, 0.18);
+  --border-glass: rgba(0, 0, 0, 0.12);
 
-  /* Brand palette */
-  --brand-teal: #059669;
-  --brand-teal-dim: rgba(5, 150, 105, 0.1);
-  --brand-teal-glow: rgba(5, 150, 105, 0.15);
-  --brand-purple: #7c3aed;
-  --brand-purple-dim: rgba(124, 58, 237, 0.1);
-  --brand-blue: #2563eb;
-  --brand-blue-dim: rgba(37, 99, 235, 0.1);
-  --brand-amber: #d97706;
+  /* 叠色基色：浅色主题用黑色叠层，深色主题用白色叠层 */
+  --overlay-rgb: 0, 0, 0;
 
-  /* Gradient */
-  --gradient-brand: linear-gradient(135deg, #059669, #7c3aed);
-  --gradient-brand-hover: linear-gradient(135deg, #047857, #6d28d9);
-  --gradient-hero: linear-gradient(180deg, #fafafa 0%, #f0fdf4 50%, #faf5ff 100%);
+  /* Brand palette: pure black */
+  --brand-teal: #000000;
+  --brand-teal-dim: rgba(0, 0, 0, 0.06);
+  --brand-teal-glow: rgba(0, 0, 0, 0.10);
+  --brand-purple: #000000;
+  --brand-purple-dim: rgba(0, 0, 0, 0.06);
+  --brand-blue: #000000;
+  --brand-blue-dim: rgba(0, 0, 0, 0.06);
+  --brand-amber: #000000;
+
+  /* State colors: black, distinguished by strength */
+  --state-danger: #000000;
+  --state-warning: rgba(0, 0, 0, 0.72);
+  --state-success: rgba(0, 0, 0, 0.52);
+
+  /* Gradient: none, flat black */
+  --gradient-brand: #000000;
+  --gradient-brand-hover: #000000;
+  --gradient-hero: #ffffff;
 
   /* Glass */
-  --glass-bg: rgba(255, 255, 255, 0.7);
-  --glass-border: rgba(0, 0, 0, 0.08);
+  --glass-bg: #ffffff;
+  --glass-border: rgba(0, 0, 0, 0.12);
   --glass-blur: blur(16px);
-  --glass-shadow: 0 4px 24px rgba(0, 0, 0, 0.06);
+  --glass-shadow: 0 4px 24px rgba(0, 0, 0, 0.10);
 
   /* Nav */
-  --nav-bg: rgba(250, 250, 250, 0.8);
-  --nav-border: rgba(0, 0, 0, 0.06);
+  --nav-bg: #ffffff;
+  --nav-border: rgba(0, 0, 0, 0.12);
 
   /* Chat */
   --chat-bg: #ffffff;
-  --chat-bubble-self: linear-gradient(135deg, #ecfdf5, #f5f3ff);
-  --chat-bubble-ai: #f8fafc;
+  --chat-bubble-self: #000000;
+  --chat-bubble-ai: #ffffff;
+  --bubble-self-fg: #ffffff;
+
+  /* 品牌色块上的前景色：浅色主题下主按钮是黑底，字要用白色 */
+  --on-brand: #ffffff;
 
   /* Code */
-  --code-bg: #f4f4f5;
+  --code-bg: #ffffff;
 
   /* Shadows */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
-  --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.12);
-  --shadow-glow-teal: 0 0 24px rgba(5, 150, 105, 0.15);
-  --shadow-glow-purple: 0 0 24px rgba(124, 58, 237, 0.15);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.10);
+  --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.14);
+  --shadow-glow-teal: none;
+  --shadow-glow-purple: none;
 
   /* Typography */
   --sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
@@ -109,55 +121,70 @@
    Deep space black + teal/purple/blue gradient accents
    ============================================================ */
 .dark {
-  --bg-deep: #0a0a0f;
-  --bg-primary: #111118;
-  --bg-secondary: #18181f;
-  --bg-glass: rgba(255, 255, 255, 0.03);
-  --bg-glass-hover: rgba(255, 255, 255, 0.06);
+  /* Pure black canvas. Depth comes from hairline borders, not gray fills. */
+  --bg-deep: #000000;
+  --bg-primary: #000000;
+  --bg-secondary: #000000;
+  --bg-glass: rgba(255, 255, 255, 0.04);
+  --bg-glass-hover: rgba(255, 255, 255, 0.08);
 
-  --text-h: #f0f0f5;
-  --text-primary: #e2e2e8;
-  --text-secondary: #8888a0;
-  --text-muted: #555568;
-  --text-dim: #3a3a48;
+  /* Pure white text, hierarchy carried by alpha */
+  --text-h: #ffffff;
+  --text-primary: #ffffff;
+  --text-secondary: rgba(255, 255, 255, 0.66);
+  --text-muted: rgba(255, 255, 255, 0.45);
+  --text-dim: rgba(255, 255, 255, 0.18);
 
-  --border-subtle: rgba(255, 255, 255, 0.06);
-  --border-light: rgba(255, 255, 255, 0.1);
-  --border-glass: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.14);
+  --border-light: rgba(255, 255, 255, 0.24);
+  --border-glass: rgba(255, 255, 255, 0.16);
 
-  --brand-teal: #2dd4a0;
-  --brand-teal-dim: rgba(45, 212, 160, 0.1);
-  --brand-teal-glow: rgba(45, 212, 160, 0.2);
-  --brand-purple: #aa3bff;
-  --brand-purple-dim: rgba(170, 59, 255, 0.1);
-  --brand-blue: #60a5fa;
-  --brand-blue-dim: rgba(96, 165, 250, 0.1);
-  --brand-amber: #fbbf24;
+  --overlay-rgb: 255, 255, 255;
 
-  --gradient-brand: linear-gradient(135deg, #2dd4a0, #aa3bff);
-  --gradient-brand-hover: linear-gradient(135deg, #34d399, #a78bfa);
-  --gradient-hero: linear-gradient(160deg, #06060c 0%, #0c0a1a 25%, #0a1020 50%, #080816 75%, #060610 100%);
+  /* Brand palette: pure white */
+  --brand-teal: #ffffff;
+  --brand-teal-dim: rgba(255, 255, 255, 0.10);
+  --brand-teal-glow: rgba(255, 255, 255, 0.16);
+  --brand-purple: #ffffff;
+  --brand-purple-dim: rgba(255, 255, 255, 0.08);
+  --brand-blue: #ffffff;
+  --brand-blue-dim: rgba(255, 255, 255, 0.08);
+  --brand-amber: #ffffff;
 
-  --glass-bg: rgba(255, 255, 255, 0.03);
-  --glass-border: rgba(255, 255, 255, 0.08);
+  /* State colors: white, severity expressed by opacity */
+  --state-danger: #ffffff;
+  --state-warning: rgba(255, 255, 255, 0.78);
+  --state-success: rgba(255, 255, 255, 0.56);
+
+  /* No gradients: flat black and white only */
+  --gradient-brand: #ffffff;
+  --gradient-brand-hover: #ffffff;
+  --gradient-hero: #000000;
+
+  --glass-bg: rgba(255, 255, 255, 0.04);
+  --glass-border: rgba(255, 255, 255, 0.16);
   --glass-blur: blur(20px);
-  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
 
-  --nav-bg: rgba(10, 10, 15, 0.82);
-  --nav-border: rgba(255, 255, 255, 0.08);
-  --nav-link-color: #b0b0c8;
+  --nav-bg: rgba(0, 0, 0, 0.86);
+  --nav-border: rgba(255, 255, 255, 0.14);
+  --nav-link-color: rgba(255, 255, 255, 0.66);
 
-  --chat-bg: #111118;
-  --chat-bubble-self: linear-gradient(135deg, rgba(45, 212, 160, 0.12), rgba(96, 165, 250, 0.1));
-  --chat-bubble-ai: rgba(255, 255, 255, 0.05);
+  --chat-bg: #000000;
+  --chat-bubble-self: #ffffff;
+  --chat-bubble-ai: rgba(255, 255, 255, 0.06);
+  --bubble-self-fg: #000000;
 
-  --code-bg: #1a1a22;
+  /* 深色主题下主按钮是白底，字要用黑色 */
+  --on-brand: #000000;
+
+  --code-bg: #000000;
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.2);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.3);
   --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.4);
-  --shadow-glow-teal: 0 0 28px rgba(45, 212, 160, 0.18);
-  --shadow-glow-purple: 0 0 28px rgba(170, 59, 255, 0.18);
+  --shadow-glow-teal: 0 0 28px rgba(255, 255, 255, 0.18);
+  --shadow-glow-purple: 0 0 28px rgba(255, 255, 255, 0.141);
 
   color-scheme: dark;
 }
