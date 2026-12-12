@@ -12,19 +12,23 @@ v0.5 新增：
     - clarify_node：意图澄清（补全/追问/放行）
     - 条件路由：clarify 结果决定走 router 还是 reply（追问）
 """
+
 from functools import partial
-from langgraph.graph import StateGraph, END
-from src.graph.state import AgentState
+
+from langgraph.graph import END, StateGraph
+
 from src.graph.nodes import (
-    entry_node,
     clarify_node,
-    router_node,
+    entry_node,
     faq_node,
-    rag_node,
     human_node,
+    rag_node,
     reflect_node,
     reply_node,
+    router_node,
 )
+from src.graph.observe import observe_workflow
+from src.graph.state import AgentState
 
 
 def _decide_clarity_route(state: AgentState) -> str:
@@ -107,7 +111,7 @@ def create_workflow(retriever=None, memory_manager=None):
         {
             "router": "router",
             "reply": "reply",
-        }
+        },
     )
 
     # Conditional branches
@@ -118,7 +122,7 @@ def create_workflow(retriever=None, memory_manager=None):
             "faq": "faq",
             "rag": "rag",
             "human": "human",
-        }
+        },
     )
 
     # FAQ decision: success -> reply, failure -> RAG
@@ -128,7 +132,7 @@ def create_workflow(retriever=None, memory_manager=None):
         {
             "reply": "reply",
             "rag": "rag",
-        }
+        },
     )
 
     # RAG goes to reflect first, then to reply
@@ -141,9 +145,12 @@ def create_workflow(retriever=None, memory_manager=None):
     workflow.add_edge("reply", END)
 
     # Compile with checkpointer — HITL 必需
-    # MemorySaver 保存每个 thread_id 的状态，支持 interrupt() 暂停 + Command(resume=) 恢复
+    # MemorySaver 保存每个 thread_id 的状态，支持 interrupt() 暂停 +
+    # Command(resume=) 恢复
     # 生产环境可替换为 PostgresSaver 实现持久化
     from langgraph.checkpoint.memory import MemorySaver
+
     checkpointer = MemorySaver()
     app = workflow.compile(checkpointer=checkpointer)
-    return app
+    # S4 观测层：在 compile 出口统一打点 answer_path，覆盖全部 6 个业务入口
+    return observe_workflow(app)

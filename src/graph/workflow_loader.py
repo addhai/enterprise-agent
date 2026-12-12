@@ -19,16 +19,19 @@
     - 现有 create_workflow 保留不动，作为硬编码 fallback
     - 新 loader 优先用于自定义工作流（通过 API 创建的）
 """
+
 from __future__ import annotations
 
 import importlib
 import logging
 from collections import defaultdict
+from collections.abc import Callable
 from functools import partial
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any
 
 from langgraph.graph import END, StateGraph
 
+from src.graph.observe import observe_workflow
 from src.graph.state import AgentState
 from src.graph.workflow_dag import (
     DEFAULT_WORKFLOW,
@@ -44,6 +47,7 @@ logger = logging.getLogger(__name__)
 # ====================================================================
 # 引用解析
 # ====================================================================
+
 
 def _resolve_ref(ref: str) -> Callable:
     """解析 'module.path:function_name' 字符串为可调用对象
@@ -64,7 +68,7 @@ def _resolve_ref(ref: str) -> Callable:
     try:
         module = importlib.import_module(module_path)
     except ImportError as e:
-        raise WorkflowValidationError(f"无法导入模块 {module_path!r}: {e}")
+        raise WorkflowValidationError(f"无法导入模块 {module_path!r}: {e}") from e
 
     fn = getattr(module, func_name, None)
     if fn is None:
@@ -79,17 +83,18 @@ def _resolve_ref(ref: str) -> Callable:
 # 依赖绑定
 # ====================================================================
 
+
 def _bind_dependencies(
     handler: Callable,
-    bind_deps: Dict[str, bool],
-    retriever: Optional[Any] = None,
-    memory_manager: Optional[Any] = None,
+    bind_deps: dict[str, bool],
+    retriever: Any | None = None,
+    memory_manager: Any | None = None,
 ) -> Callable:
     """根据 bind_deps 配置，用 partial 绑定依赖到 handler
 
-    对齐现有 create_workflow 中的 partial(rag_node, retriever=..., memory_manager=...) 逻辑。
+    对齐现有 create_workflow 的 partial(rag_node, retriever=..., memory_manager=...)。
     """
-    kwargs: Dict[str, Any] = {}
+    kwargs: dict[str, Any] = {}
     if bind_deps.get("retriever") and retriever is not None:
         kwargs["retriever"] = retriever
     if bind_deps.get("memory_manager") and memory_manager is not None:
@@ -104,9 +109,10 @@ def _bind_dependencies(
 # 边分组
 # ====================================================================
 
+
 def _group_conditional_edges(
     wf: WorkflowDefinition,
-) -> Dict[str, list]:
+) -> dict[str, list]:
     """按 sourceNodeId 分组条件边，同一 source 下再按 router_fn_ref 分组
 
     返回结构：
@@ -122,7 +128,9 @@ def _group_conditional_edges(
         }
     """
     # source_id -> router_fn_ref -> {"fn": ..., "branches": {...}}
-    grouped: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(lambda: defaultdict(dict))
+    grouped: dict[str, dict[str, dict[str, Any]]] = defaultdict(
+        lambda: defaultdict(dict)
+    )
 
     for edge in wf.edges:
         if edge.type != EdgeType.CONDITIONAL_EDGE:
@@ -149,27 +157,29 @@ def _group_conditional_edges(
             grouped[source][ref]["branches"][branch_key] = target
 
     # 展平为 list 结构（跳过 fn 解析失败的条目）
-    result: Dict[str, list] = defaultdict(list)
+    result: dict[str, list] = defaultdict(list)
     for source, refs in grouped.items():
         for ref, info in refs.items():
             if "fn" not in info:
                 # router_fn 解析失败，跳过该条目
                 continue
-            result[source].append({
-                "router_fn_ref": ref,
-                "router_fn": info["fn"],
-                "branches": info.get("branches", {}),
-            })
+            result[source].append(
+                {
+                    "router_fn_ref": ref,
+                    "router_fn": info["fn"],
+                    "branches": info.get("branches", {}),
+                }
+            )
 
     return result
 
 
-def _get_direct_edges(wf: WorkflowDefinition) -> Dict[str, list]:
+def _get_direct_edges(wf: WorkflowDefinition) -> dict[str, list]:
     """获取所有普通边，按 sourceNodeId 分组
 
     返回：{source_node_id: [target_node_id, ...]}
     """
-    direct: Dict[str, list] = defaultdict(list)
+    direct: dict[str, list] = defaultdict(list)
     for edge in wf.edges:
         if edge.type == EdgeType.APP_EDGE and edge.targetNodeId:
             direct[edge.sourceNodeId].append(edge.targetNodeId)
@@ -180,11 +190,12 @@ def _get_direct_edges(wf: WorkflowDefinition) -> Dict[str, list]:
 # 主编译函数
 # ====================================================================
 
+
 def create_workflow_from_definition(
     wf: WorkflowDefinition,
-    retriever: Optional[Any] = None,
-    memory_manager: Optional[Any] = None,
-    checkpointer: Optional[Any] = None,
+    retriever: Any | None = None,
+    memory_manager: Any | None = None,
+    checkpointer: Any | None = None,
 ):
     """从声明式工作流定义编译 LangGraph StateGraph
 
@@ -216,7 +227,9 @@ def create_workflow_from_definition(
         try:
             handler = _resolve_ref(node.handler_ref)
         except WorkflowValidationError as e:
-            raise WorkflowValidationError(f"节点 {node.id} 的 handler 解析失败: {e}")
+            raise WorkflowValidationError(
+                f"节点 {node.id} 的 handler 解析失败: {e}"
+            ) from e
 
         bound = _bind_dependencies(handler, node.bind_deps, retriever, memory_manager)
         workflow.add_node(node.id, bound)
@@ -230,7 +243,7 @@ def create_workflow_from_definition(
     conditional_groups = _group_conditional_edges(wf)
 
     # 跟踪每个节点的出边数量（用于判断是否需要自动连 END）
-    outgoing_counts: Dict[str, int] = defaultdict(int)
+    outgoing_counts: dict[str, int] = defaultdict(int)
 
     # 6. 添加普通边
     for source, targets in direct_edges.items():
@@ -246,17 +259,15 @@ def create_workflow_from_definition(
             if not branches:
                 logger.warning(
                     "节点 %s 的条件路由 %s 没有分支映射，跳过",
-                    source, group["router_fn_ref"],
+                    source,
+                    group["router_fn_ref"],
                 )
                 continue
             workflow.add_conditional_edges(source, router_fn, branches)
             outgoing_counts[source] += len(branches)
 
     # 8. 终止节点无出边时自动连 END
-    end_node_ids = {
-        n.id for n in wf.nodes
-        if n.is_end or n.node_data.is_end
-    }
+    end_node_ids = {n.id for n in wf.nodes if n.is_end or n.node_data.is_end}
     for node in wf.nodes:
         if node.id in end_node_ids and outgoing_counts[node.id] == 0:
             workflow.add_edge(node.id, END)
@@ -265,24 +276,30 @@ def create_workflow_from_definition(
     # 9. 编译
     if checkpointer is None:
         from langgraph.checkpoint.memory import MemorySaver
+
         checkpointer = MemorySaver()
 
     app = workflow.compile(checkpointer=checkpointer)
     logger.info(
         "Workflow compiled from definition: id=%s nodes=%d edges=%d",
-        wf.id, len(wf.nodes), len(wf.edges),
+        wf.id,
+        len(wf.nodes),
+        len(wf.edges),
     )
-    return app
+    # S4 观测层：自定义工作流（经 create_workflow_from_id）走评测链路，
+    # 只包 create_workflow 会让这条流量整条漏采
+    return observe_workflow(app)
 
 
 # ====================================================================
 # 便捷函数
 # ====================================================================
 
+
 def create_workflow_from_default(
-    retriever: Optional[Any] = None,
-    memory_manager: Optional[Any] = None,
-    checkpointer: Optional[Any] = None,
+    retriever: Any | None = None,
+    memory_manager: Any | None = None,
+    checkpointer: Any | None = None,
 ):
     """从默认工作流定义编译 StateGraph
 
@@ -301,9 +318,9 @@ def create_workflow_from_default(
 def create_workflow_from_id(
     wf_id: str,
     tenant_id: str = "default",
-    retriever: Optional[Any] = None,
-    memory_manager: Optional[Any] = None,
-    checkpointer: Optional[Any] = None,
+    retriever: Any | None = None,
+    memory_manager: Any | None = None,
+    checkpointer: Any | None = None,
 ):
     """从已保存的工作流 ID 编译 StateGraph
 
