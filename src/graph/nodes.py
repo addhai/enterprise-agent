@@ -565,6 +565,172 @@ def _detect_negative_emotion(content: str) -> str | None:
 # ======================================================================
 
 
+# ======================================================================
+# S1 工业域意图规则（2026-12-13）
+# ----------------------------------------------------------------------
+# 动机：旧实现的意图分类是一次完整的 LLM 生成调用（只回 faq/technical/human
+# 三个词之一），在 2 核 CPU 上仍与一次完整生成同量级耗时。离线探针实测
+# （.smoke_tmp/probe_router_llm_share.py，金标 50 题）：50/50 题全部走 LLM
+# 分类、规则命中 0 题，即每问答都固定多付一次生成调用。
+# 工业设备问答有稳定的词汇特征（故障码、型号、手册、怎么处理……），
+# 用零成本规则前置即可覆盖真实问法，LLM 只保留为长尾兜底。
+#
+# 边界：
+#   - 本规则只判 technical，不判 faq、不判 human；
+#   - 位置在 greeting / force_human / 英文转人工正则 / 情绪检测 /
+#     英文 SaaS faq 关键词之后，既有分支行为一律不变；
+#   - 命中即跳过 LLM 分类，不新增任何 LLM 调用。
+# ======================================================================
+
+#: 设备/部件/资料/现象类实体词（工业问答的强特征）
+#: 注：通用动词「排查」不进本表——云端类问法（「同步失败怎么排查」）同样用它，
+#: 收进实体词会把非工业问法误判为 technical；它只以「怎么排查/如何排查」
+#: 的问句式出现在下方问法表里。
+_INDUSTRIAL_DOMAIN_TERMS = (
+    "故障",
+    "报错",
+    "报警",
+    "告警",
+    "错误码",
+    "故障码",
+    "报警码",
+    "说明书",
+    "手册",
+    "参数",
+    "规格",
+    "型号",
+    "校准",
+    "标定",
+    "校正",
+    "保养",
+    "维护",
+    "保修",
+    "检修",
+    "拆装",
+    "拆卸",
+    "自检",
+    "诊断",
+    "检测",
+    "测试",
+    "固件",
+    "序列号",
+    "温度",
+    "测温",
+    "电压",
+    "电流",
+    "电池",
+    "充电",
+    "电量",
+    "探测器",
+    "探头",
+    "镜头",
+    "快门",
+    "黑体",
+    "滤波器",
+    "打印",
+    "卡纸",
+    "亮度",
+    "显示屏",
+    "屏幕",
+    "指示灯",
+    "蜂鸣",
+    "菜单",
+    "按键",
+    "按钮",
+    "漏液",
+    "鼓包",
+    "异响",
+    "发热",
+    "发烫",
+    "不亮",
+    "没反应",
+    "无法开机",
+)
+
+#: 工业问答的高频问法与流程词（问法本身强烈指向技术检索）
+_INDUSTRIAL_QUERY_TERMS = (
+    "怎么处理",
+    "如何处理",
+    "怎么排查",
+    "如何排查",
+    "什么意思",
+    "是什么意思",
+    "是什么问题",
+    "什么原因",
+    "怎么修",
+    "如何维修",
+    "怎么维修",
+    "怎么更换",
+    "如何更换",
+    "怎么校准",
+    "如何校准",
+    "如何标定",
+    "如何保养",
+    "怎么保养",
+    "怎么设置",
+    "如何设置",
+    "怎么配置",
+    "如何配置",
+    "怎么调",
+    "如何调",
+    "怎么用",
+    "如何使用",
+    "使用方法",
+    "操作步骤",
+    "处理步骤",
+    "维修步骤",
+    "注意事项",
+    "保养周期",
+    "校准周期",
+    "保修期",
+    "保修多久",
+    "多久",
+    "多长时间",
+    "几次",
+    "哪里",
+    "在哪里",
+    "步骤",
+    "流程",
+    "怎么检测",
+    "怎么诊断",
+    "无法启动",
+    "启动不了",
+    "开机",
+    "需要多久",
+    "有什么要求",
+)
+
+#: 故障码形态（F02 / E-2071 / IP40 ...），只认大写字母开头，
+#: 避免把「3D 打印」「第 3 步」这类数字在前的内容误判成型号
+_FAULT_CODE_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z]{1,4}[-_]?\d{1,4}(?![A-Za-z0-9])")
+
+#: 已知设备型号（小写写法一并覆盖）
+_MODEL_CODE_RE = re.compile(
+    r"(?<![A-Za-z0-9])t(?:90|100)(?![A-Za-z0-9])", re.IGNORECASE
+)
+
+
+def _match_industrial_technical(content: str) -> str | None:
+    """判断 query 是否命中工业设备技术问答特征，命中返回命中的信号词。
+
+    只判 technical：faq 与 human 由既有分支负责，本函数不参与，
+    避免与 force_human / 情绪 / SaaS faq 关键词三条既有分支抢优先级。
+    """
+    if not content:
+        return None
+    text = content.strip()
+    code_hit = _FAULT_CODE_RE.search(text) or _MODEL_CODE_RE.search(text)
+    if code_hit:
+        return code_hit.group(0)
+    for term in _INDUSTRIAL_DOMAIN_TERMS:
+        if term in text:
+            return term
+    for term in _INDUSTRIAL_QUERY_TERMS:
+        if term in text:
+            return term
+    return None
+
+
 def router_node(state: AgentState) -> dict[str, Any]:
     """意图路由节点：分析用户意图，决定走哪条路径"""
     messages = state.get("messages", [])
@@ -659,6 +825,20 @@ def router_node(state: AgentState) -> dict[str, Any]:
     if any(kw in content.lower() for kw in faq_keywords):
         return {"intent": "faq", "effective_max_turns": settings.max_turns_faq}
 
+    # 工业域意图规则（S1）：命中即判 technical，跳过 LLM 意图分类调用。
+    # 每问答省掉一次完整 LLM 生成调用，是本项目在 2 核 CPU 上
+    # 单位收益最高的一处优化（详见常量区注释）。
+    industrial_hit = _match_industrial_technical(content)
+    if industrial_hit:
+        logger.info(
+            "意图分类：规则命中工业域特征（%s），跳过 LLM 分类 intent=technical",
+            industrial_hit,
+        )
+        return {
+            "intent": "technical",
+            "effective_max_turns": settings.max_turns_technical,
+        }
+
     # 其他情况尝试 LLM 分类
     try:
         llm = _get_intent_llm()
@@ -668,6 +848,8 @@ def router_node(state: AgentState) -> dict[str, Any]:
             f"只返回一个词。\n\n用户消息：{content[:500]}"
         )
         intent = classification.content.strip().lower()
+        logger.info("意图分类：LLM 兜底分类 intent=%s", intent)
+
         if intent in ["faq", "technical", "human"]:
             # 注意：LLM 分类为 human 时，不直接强制转人工，而是走 technical 路径
             # 让它通过 RAG 失败机制触发 suggest_human，由用户自己决定是否转人工
@@ -683,6 +865,7 @@ def router_node(state: AgentState) -> dict[str, Any]:
         # 协作式取消透传，其余分类异常按默认 technical 降级
         if isinstance(e, WorkflowCancelled):
             raise
+        logger.warning("意图分类：LLM 兜底异常，降级为 technical error=%s", e)
 
     return {"intent": "technical", "effective_max_turns": settings.max_turns_technical}
 
