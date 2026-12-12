@@ -155,6 +155,37 @@ window.WebSocket = function(){ return { send:function(){}, close:function(){}, s
 
 ---
 
+## Git / 提交流程相关
+
+### 20. pre-commit 钩子与本机 ruff 版本不一致，失败回滚会让索引错位
+
+- **现象**：`git commit` 被 ruff-format 钩子拦下（`files were modified by this hook`）。
+  钩子失败后 pre-commit 会 stash / restore，恢复后**索引里的改动被回滚到旧版本**，
+  工作区与索引内容错位。本会话实测：`src/rag/retriever.py` 里刚写的配置指纹代码
+  在索引中消失，随后 `git checkout -- <file>` 把工作区也退回旧版，
+  现象上像是「代码凭空丢了」，实则是钩子回滚把两个版本留在了不同位置。
+- **原因**：项目钩子钉 ruff **0.9.0**（`.pre-commit-config.yaml` 的 `rev: v0.9.0`），
+  本机 venv 里装的是 **0.15.22**，两版格式化结果不同（0.9.0 合并短行、0.15.22 拆行）；
+  钩子改写文件后失败回滚，索引与工作区就被留在不同版本上。
+- **正确做法**：
+  1. 提交前以**钩子版本**为准先跑一遍（本机 `pre-commit` 不在 PATH，
+     但 git 钩子就是这么调的，直接用它的解释器）：
+
+     ```powershell
+     & "C:\Users\hai\AppData\Local\Python\pythoncore-3.14-64\python.exe" `
+       -m pre_commit run ruff-format --files <改动文件>
+     ```
+
+  2. 钩子改过文件后**必须**重新 `git add`，再用 `git diff --cached` 复核。
+  3. 提交失败后**不要**直接 `git checkout -- <file>`：那是从索引回滚，会把工作区一起退掉；
+     先用 `git diff --cached` 与 `git diff` 对照，确认索引与工作区各是哪个版本。
+  4. 提交完成后用 `git show <commit>:<file>` 复核关键代码确实进了提交
+     （本会话正是靠这一步发现索引被回滚过）。
+  5. 大改动提交前，**先把改动备份一份**（本会话用 `.smoke_tmp/` 下的字节级副本），
+     回滚事故可秒级还原，不必靠 git stash。
+
+---
+
 ## 关键文件索引
 
 | 用途 | 文件路径 |

@@ -21,6 +21,11 @@ from pydantic import BaseModel, Field
 from src.api.auth import get_current_user
 from src.api.dependencies import get_workflow
 from src.api.rbac import role_to_access_levels
+from src.cache.answer_cache import (
+    build_context_fingerprint,
+    lookup_cached_answer,
+    store_cached_answer,
+)
 from src.config import settings
 from src.graph.state import AgentState
 
@@ -34,6 +39,25 @@ _DETAIL_BUDGET_OLLAMA = 2.0
 # REST /chat 全局并发闸门（在线 P0-B）。Semaphore 按容量惰性创建并缓存，
 # 避免模块导入期绑定事件循环；chat_max_concurrent <= 0 时不取用，等于关闭。
 _chat_semaphores: dict[int, asyncio.Semaphore] = {}
+
+
+def _rest_context_fingerprint(app, session_id: str) -> str:
+    """REST 通道的会话上下文指纹（取 LangGraph 检查点里的历史消息）。
+
+    REST /chat 用 session_id 做 thread_id，检查点会累积历史消息；
+    同一问题在不同历史下答案本就不同，指纹不同即不共享缓存槽位。
+    取不到历史时返回空串（CONTEXT_UNAVAILABLE），调用方据此跳过缓存。
+    """
+    from src.cache.answer_cache import CONTEXT_UNAVAILABLE
+
+    try:
+        snapshot = app.get_state({"configurable": {"thread_id": session_id}})
+        values = getattr(snapshot, "values", None) or {}
+        messages = values.get("messages") or []
+    except Exception:
+        logger.debug("Context fingerprint unavailable", exc_info=True)
+        return CONTEXT_UNAVAILABLE
+    return build_context_fingerprint(messages)
 
 
 def _get_chat_semaphore(limit: int) -> asyncio.Semaphore:
@@ -249,6 +273,29 @@ async def chat(
     try:
         app = get_workflow()
 
+        # ===== L2 答案缓存（命中即跳过整条 LLM 链路）=====
+        _ctx_fingerprint = _rest_context_fingerprint(app, session_id)
+        _cached_answer = lookup_cached_answer(
+            query=request.message,
+            tenant_id=server_tenant_id,
+            access_levels=server_access_levels,
+            context_fingerprint=_ctx_fingerprint,
+            channel="rest",
+        )
+        if _cached_answer is not None:
+            logger.info(
+                "Answer cache hit: session=%s citations=%d",
+                session_id,
+                len(_cached_answer.citations),
+            )
+            return ChatResponse(
+                session_id=session_id,
+                reply=_cached_answer.final_response,
+                needs_human=False,
+                suggest_human=False,
+                intent=_cached_answer.intent,
+            )
+
         state = AgentState(
             messages=[HumanMessage(content=request.message)],
             intent=None,
@@ -341,6 +388,22 @@ async def chat(
 
         if access_filtered > 0:
             reply += f"\n\n[注：本次检索有 {access_filtered} 条结果因权限不足被过滤]"
+
+        # ===== L2 答案缓存（写入）=====
+        # 只缓存「成功且带引用」的结果：拒答 / 护栏收口 / 库外收口 /
+        # 异常 / 转人工 一律不入缓存（判定见 is_cacheable_result）。
+        try:
+            store_cached_answer(
+                query=request.message,
+                tenant_id=server_tenant_id,
+                access_levels=server_access_levels,
+                context_fingerprint=_ctx_fingerprint,
+                result=result,
+                final_response=reply,
+                channel="rest",
+            )
+        except Exception:  # pragma: no cover - 缓存失败不影响主流程
+            logger.debug("Answer cache store failed", exc_info=True)
 
         # 记录业务指标
         try:

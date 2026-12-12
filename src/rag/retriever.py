@@ -28,6 +28,12 @@ from langchain_core.documents import Document
 
 from src.config import settings
 from src.rag.chunker import SentenceWindowSplitter
+from src.rag.query_cache import (
+    TTLCache,
+    build_kb_version_token,
+    build_retrieval_cache_key,
+    build_retrieval_config_fingerprint,
+)
 from src.rag.vector_store import VectorStoreManager
 
 logger = logging.getLogger(__name__)
@@ -126,6 +132,13 @@ class HybridRetriever:
 
         self.bm25_retriever: BM25Retriever = None
         self._all_documents: list[Document] = []
+
+        # L1 检索结果缓存（S2 缓存层）：按实例持有，避免多个 retriever
+        # 实例（测试里常见）互相污染缓存槽位。
+        self._retrieval_cache: TTLCache | None = None
+        self._retrieval_cache_cfg: tuple[int, int] | None = None
+        # 索引版本摘要的本地缓存（value, 过期时刻）
+        self._kb_version_cache: tuple[float, str] | None = None
 
         # 多知识库权重映射（对齐阿里云百炼，范围 0.5~2，默认 1.0）
         self._kb_weights_map: dict[str, float] = self._parse_kb_weights(
@@ -630,6 +643,36 @@ class HybridRetriever:
         # 检索耗时计时起点（Prometheus rag_search_duration_seconds）
         _rag_t0 = time.perf_counter()
 
+        # ===== L1 检索缓存（入口）=====
+        # 命中即短路 embedding + BM25 + rerank 全段 CPU 开销。
+        # rerank（本地 bge-reranker-base cross-encoder）是 2 核 CPU 大头，
+        # 检索全链路约 7.7s，缓存命中后降到毫秒级。
+        # key 维度含租户 + 密级（契约 C3）+ 过滤条件 + 索引版本，
+        # 任一维度不同即不共享槽位，缓存里存的已是权限过滤后的结果。
+        _cache = self._get_retrieval_cache()
+        _cache_key = None
+        if _cache is not None:
+            _cache_key = build_retrieval_cache_key(
+                query,
+                top_k,
+                tenant_id,
+                user_access_levels,
+                filter_by=filter_by,
+                expand_context=expand_context,
+                kb_version=self._kb_version_token(),
+                config_fingerprint=self._retrieval_config_epoch(),
+            )
+            _cached = _cache.get(_cache_key)
+            if _cached is not None:
+                logger.info(
+                    "Retrieval cache hit: top_k=%d tenant=%s levels=%d results=%d",
+                    top_k,
+                    tenant_id or "default",
+                    len(user_access_levels),
+                    len(_cached),
+                )
+                return _cached
+
         # 标准粒度：向量检索（通道内部已按 kb_similarity_threshold 做绝对相似度过滤）
         vector_results = self._vector_search(query, top_k * 2, filter_by)
 
@@ -731,7 +774,106 @@ class HybridRetriever:
             (time.perf_counter() - _rag_t0) * 1000,
         )
 
+        # ===== L1 检索缓存（出口）=====
+        # 写缓存的是权限过滤 + 版本消解之后的最终结果，
+        # 命中时返回的即是这份结果，语义与未缓存路径逐字一致。
+        if _cache_key is not None:
+            _cache.set(_cache_key, final)
+
         return final
+
+    # ------------------------------------------------------------------
+    # L1 检索缓存
+    # ------------------------------------------------------------------
+
+    def _get_retrieval_cache(self) -> TTLCache | None:
+        """取 L1 检索缓存实例；开关关闭时返回 None（完全走原路径）。
+
+        缓存实例按 (ttl, max_entries) 配置持有：配置中心热改 TTL/容量后
+        重建缓存实例（条目作废），保证热更新真实生效，而不是构造时快照。
+        """
+        if not getattr(settings, "retrieval_cache_enabled", False):
+            return None
+        ttl = int(getattr(settings, "retrieval_cache_ttl_seconds", 300) or 300)
+        max_entries = int(getattr(settings, "retrieval_cache_max_entries", 256) or 256)
+        cfg = (ttl, max_entries)
+        cache = getattr(self, "_retrieval_cache", None)
+        if cache is None or getattr(self, "_retrieval_cache_cfg", None) != cfg:
+            cache = TTLCache(ttl_seconds=ttl, max_entries=max_entries)
+            self._retrieval_cache = cache
+            self._retrieval_cache_cfg = cfg
+        return cache
+
+    def _retrieval_config_fingerprint(self) -> str:
+        """影响检索结果的配置项指纹（进缓存 key）。
+
+        为什么必须有这一维：项目约定配置热更新是真热更新（见本文件顶部
+        「不要把 settings 的值拷进实例属性」注释）。缓存若不含配置维度，
+        「改了 rerank_top_n / rerank_enabled / 阈值 / 权重后检索结果不变」
+        就成了新的假热更新——旧缓存把新配置的效果整个盖掉。
+
+        读时取值（每次检索现读），配置中心改完立即生效，无需清缓存。
+        """
+        return build_retrieval_config_fingerprint(
+            rerank_enabled=bool(getattr(settings, "rerank_enabled", False)),
+            rerank_provider=str(getattr(settings, "rerank_provider", "")),
+            rerank_model=str(getattr(settings, "rerank_model", "")),
+            rerank_top_n=int(getattr(settings, "rerank_top_n", 5) or 5),
+            similarity_threshold=float(
+                getattr(settings, "kb_similarity_threshold", 0.2) or 0.0
+            ),
+            source_cap=int(getattr(settings, "retrieval_source_cap", 2) or 2),
+            doc_weights=str(getattr(settings, "doc_weights", "")),
+            kb_weights=str(getattr(settings, "kb_weights", "")),
+            sentence_enabled=bool(getattr(settings, "rag_sentence_enabled", False)),
+        )
+
+    def _retrieval_config_epoch(self) -> str:
+        """配置指纹 + 换代计数（进缓存 key 的配置维度）。
+
+        为什么不能只用指纹：配置 A → B → A 时指纹回到原值，旧槽位会被
+        重新命中，中间那次变更的效果就被旧缓存盖住——这正是本项目一直
+        警惕的「假热更新」。叠加换代计数后，配置每变一次 epoch +1，
+        此前缓存的槽位整体不可达，新配置立即生效。
+
+        换代计数挂在实例上（retriever 单例 = 进程内一份），
+        构造方式绕过 __init__ 的实例用 getattr 兜底。
+        """
+        fingerprint = self._retrieval_config_fingerprint()
+        last = getattr(self, "_config_epoch_fingerprint", None)
+        epoch = getattr(self, "_config_epoch", 0)
+        if fingerprint != last:
+            epoch += 1
+            self._config_epoch_fingerprint = fingerprint
+            self._config_epoch = epoch
+        return f"{fingerprint}:{epoch}"
+
+    def _kb_version_token(self) -> str:
+        """知识库版本摘要（带本地 TTL 缓存，避免每次检索都 stat 落盘文件）。
+
+        摘要变化 = 索引被重建或增删过文档 → 缓存 key 变化 → 旧缓存不再命中。
+        取摘要失败时返回 "unknown" 常量：只影响命中率，不影响正确性。
+        """
+        ttl = float(getattr(settings, "kb_version_token_ttl_seconds", 60) or 60)
+        now = time.monotonic()
+        cached = getattr(self, "_kb_version_cache", None)
+        if cached is not None and now - cached[0] < ttl:
+            return cached[1]
+        token = "unknown"
+        try:
+            standard_count = self.vector_store.count()
+            sentence_count = (
+                self.sentence_store.count() if self.sentence_store else None
+            )
+            token = build_kb_version_token(
+                standard_count=standard_count,
+                sentence_count=sentence_count,
+                persist_directory=getattr(self.vector_store, "persist_directory", None),
+            )
+        except Exception:  # pragma: no cover - 版本摘要失败不影响检索
+            logger.debug("KB version token unavailable", exc_info=True)
+        self._kb_version_cache = (now, token)
+        return token
 
     # ------------------------------------------------------------------
     # 内部检索方法

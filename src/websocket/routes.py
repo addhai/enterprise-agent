@@ -36,6 +36,11 @@ from src.api.jwt_utils import (
 from src.api.jwt_utils import (
     decode_token as _ws_decode_token,
 )
+from src.cache.answer_cache import (
+    build_context_fingerprint,
+    lookup_cached_answer,
+    store_cached_answer,
+)
 from src.config import settings as _ws_settings
 from src.db.engine import _decode_pg_error
 from src.websocket.dispatcher import get_dispatcher
@@ -58,6 +63,11 @@ from src.websocket.session_manager import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+#: WS 通道的固定密级集合（P0-1 口径：agent 保持四级）。
+#: 答案缓存 key 必须与检索时实际使用的密级集合一致，故提取为常量复用，
+#: 避免两处字面量漂移导致「检索按四级过滤、缓存按别的集合命中」。
+_WS_ACCESS_LEVELS = ("public", "internal", "confidential", "restricted")
 
 
 def _resolve_ws_identity(websocket, session_id: str):
@@ -962,6 +972,28 @@ async def _handle_ai_chat(
             len(history_messages),
         )
 
+        # ===== L2 答案缓存（命中即跳过整条 LLM 链路）=====
+        # 上下文指纹取自本会话历史消息：无历史 = 单轮问答（solo），
+        # 不同会话之间可共享同一槽位；有历史则按历史内容指纹隔离，
+        # 同一个问题在不同上下文里答案本就不同，不能共享。
+        # 含图片/语音的消息不进缓存：答案依赖多模态输入，key 未覆盖该维度。
+        _ctx_fingerprint = build_context_fingerprint(history_messages)
+        _cached_answer = None
+        if not (image_base64 or audio_base64):
+            _cached_answer = lookup_cached_answer(
+                query=message,
+                tenant_id=tenant_id,
+                access_levels=list(_WS_ACCESS_LEVELS),
+                context_fingerprint=_ctx_fingerprint,
+                channel="ws",
+            )
+            if _cached_answer is not None:
+                logger.info(
+                    "Answer cache hit: session=%s citations=%d",
+                    session_id,
+                    len(_cached_answer.citations),
+                )
+
         state = AgentState(
             messages=all_messages,
             intent=None,
@@ -972,7 +1004,7 @@ async def _handle_ai_chat(
             user_id=user_id,
             session_id=session_id,
             tenant_id=tenant_id,
-            user_access_levels=["public", "internal", "confidential", "restricted"],
+            user_access_levels=list(_WS_ACCESS_LEVELS),
             user_roles=[],
             user_plan=user_plan,
             faq_match=None,
@@ -1013,15 +1045,19 @@ async def _handle_ai_chat(
             with workflow_run(
                 session_id, float(_ws_settings.ws_workflow_hard_timeout)
             ) as _run_gen:
-                result = await asyncio.to_thread(
-                    _invoke_graph,
-                    app,
-                    state,
-                    thread_config,
-                    session_id,
-                    _run_gen,
-                    workflow_outcome,
-                )
+                if _cached_answer is not None:
+                    # 缓存命中：不跑图，直接用缓存答案走同一套渲染与落库路径
+                    result = _cached_answer.to_result()
+                else:
+                    result = await asyncio.to_thread(
+                        _invoke_graph,
+                        app,
+                        state,
+                        thread_config,
+                        session_id,
+                        _run_gen,
+                        workflow_outcome,
+                    )
                 _cancel_reason = workflow_outcome.get("cancelled_reason")
                 if _cancel_reason:
                     # 取消原因与耗时已在工作线程侧 _invoke_graph 记录日志
@@ -1121,7 +1157,10 @@ async def _handle_ai_chat(
         failed_attempts = result.get("failed_attempts", 0)
 
         # 引用知识片段：把 RAG 检索结果透传给前端（坐席/用户可见「本回答基于哪些知识」）
-        citations = _build_citations(result.get("retrieved_docs") or [])
+        # 缓存命中时 result 直接带渲染好的 citations；正常路径从检索文档现建。
+        citations = result.get("citations") or _build_citations(
+            result.get("retrieved_docs") or []
+        )
 
         # 保存失败次数和建议转人工状态到会话状态
         if session_state:
@@ -1225,6 +1264,24 @@ async def _handle_ai_chat(
                     citations=citations,
                 )
             )
+
+            # ===== L2 答案缓存（写入）=====
+            # 只缓存「成功且带引用」的结果：拒答 / 护栏收口 / 库外收口 /
+            # 异常 / 转人工 一律不入缓存（判定见 is_cacheable_result）。
+            if _cached_answer is None and not (image_base64 or audio_base64):
+                try:
+                    store_cached_answer(
+                        query=message,
+                        tenant_id=tenant_id,
+                        access_levels=list(_WS_ACCESS_LEVELS),
+                        context_fingerprint=_ctx_fingerprint,
+                        result=result,
+                        final_response=final_response,
+                        citations=citations,
+                        channel="ws",
+                    )
+                except Exception:  # pragma: no cover - 缓存失败不影响主流程
+                    logger.debug("Answer cache store failed", exc_info=True)
 
         # 6.5 保存对话历史到会话状态
         if session_state and final_response:
