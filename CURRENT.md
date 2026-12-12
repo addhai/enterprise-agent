@@ -29,6 +29,14 @@
 
 **待授权 / 下一步**：① 推送 `origin/master`（当前 ahead 7）；② 启动 Docker daemon 后按台账第五节顺序验证金标 50 题、检索基线、p50/p95、内存峰值、镜像固化、Redis 停机恢复、Prometheus 实抓；③ **S3 的 reranker 只读挂载必须用一次真实检索确认重排仍生效** —— `src/rag/reranker.py:61-68` 会把加载失败吞掉，预检只拦文件缺失、不拦加载失败，MRR 掉了不会报错。
 
+**容器级复验已收官（2026-12-13 07:25，Docker 29.7.2 实机）**：推送 `f6f00ce..6fdde6f`；新镜像 **c03f5e14ce10 / 2.44GB**（原 4.51GB，−2.07GB）只重建 app；**检索基线 doc 100% / 页码 100% / MRR 0.9388 零回退**（reranker 只读挂载未静默降级）；**冒烟 S1~S6 全 PASS**；**50 题端到端 40/50、p50 140.6s、p95 342.6s、max 549.0s**；内存峰值 **9.666GiB/10GiB**；**S4 指标真机被抓取**（51 次问答共 56 次 LLM 调用 ≈1.10 次/问答，`kind="intent"` 仅 3 次=5.9%）；**S2 答案缓存同题连问 142.86s → 0.04s**；**S5 Redis 停机→恢复降级链路通过**（停机问答不挂死、降级计数增长、恢复后回到基线速度）。
+
+**三条硬指标仍未触线**：p50 140.6s（目标 ≤120s，基线 181.8s，−22.6%）、p95 342.6s（目标 ≤300s，基线 360.7s，−5.0%）、内存峰值 9.666GiB（目标 ≤9.5G，基线 9.88G）。瓶颈已收敛为**单次 LLM 生成本身**（50 题里 44 道走 direct_synthesis = 单次生成 130~180s），不是编排/缓存/检索开销。
+
+**本轮新查出的存量缺陷**：reflect 节点在生产**从未生效** —— `src/graph/nodes.py:2377-2378` 用 `settings.llm_complex_model`，`src/config.py:37` 默认 `qwen-max`，而容器内 Ollama 只有 `qwen2.5:7b`/`bge-m3` → 每次 reflect 都 404 并被吞（本轮 3 次 404 与 3 道 react 题一一对应）。非本次五层引入，是 S4 指标第一次把它量化暴露出来。修法：compose 注入 `LLM_COMPLEX_MODEL=qwen2.5:7b`（副作用：react 题每题多一次 LLM 调用，需重估 p95）。
+
+**待办**：① GF11 失题归因未定（agent 实际用 2 轮、恰等于 S3 新上限 `max_turns_technical=2`，需 `MAX_TURNS_TECHNICAL=5` 做 A/B 才能区分「自然收敛」与「被截断」）；② `agent-net` 缺失（监控 compose 声明 external 却未创建，app 每次 recreate 会丢连接 → Prometheus app target 掉线）；③ 本机 git 代理 127.0.0.1:7890 已失效（push 需 `-c http.proxy=` 绕过）；④ 本会话上下文内 Python 子进程无权访问 docker npipe（影响 `run_retrieval_eval.py`、`sample_docker_stats.py`）。完整证据链见 `docs/journal/2026-12-13-容器级验证-报告.md`。
+
 ---
 
 ## 2026-10-10 交付：P0 认证边界收口（H1/H2/H3/H4），PR #2 合入，镜像 49d26d7874d4
