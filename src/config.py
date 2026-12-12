@@ -194,8 +194,15 @@ class Settings(BaseSettings):
     # Agent
     max_reasoning_turns: int = 5
     max_turns_faq: int = 1
-    max_turns_technical: int = 5
-    max_turns_complex: int = 8
+    # 2026-12-13 S3 资源层：5 → 2。CPU 7B 单次生成实测 129.9~139.2s
+    # （CURRENT.md:49），而 ws_workflow_hard_timeout 硬墙是 600s（本文件 :47）。
+    # 5 轮在 CPU 上约 7 分钟（见本文件 :151-152 注释自述），必然撞墙，表现为挂死，
+    # 早降级根本走不到。2 轮 = 至多 2 次生成（约 280s），给工具与检索留出余量。
+    max_turns_technical: int = 2
+    # 2026-12-13 S3 资源层：8 → 3。8 轮在 CPU 上不可达（同上）；3 轮约 420s
+    # 仍在 600s 墙内。再往上调会退回「撞墙挂死」，且轮数只是上限，实际轮数
+    # 由 Agent 是否收敛决定，降上限不会砍掉已收敛的正常回答。
+    max_turns_complex: int = 3
 
     # Redis
     redis_url: str = "redis://localhost:6379"
@@ -371,6 +378,32 @@ class Settings(BaseSettings):
     )
     mcp_client_slack_url: str = ""  # Slack MCP Server URL
     mcp_client_timeout: int = 30  # MCP Client 超时秒数
+
+    # ---- 缓存层配置（S2 缓存层，2026-12）----
+    # 背景：CPU 推理下单次 LLM 生成 130~180s，而检索全链路仅 ~7.7s。
+    # 工厂场景问题重复率高，缓存命中可把重复问题从分钟级压到毫秒级，
+    # 首次问题也能省掉 embedding + BM25 + rerank（rerank 是 2 核 CPU 大头）。
+    # 缓存 key 口径见契约 C3：必须含 tenant_id + 归一化 access_levels，
+    # user_id 不进 key（当前权限模型下同租户同密级可见文档集合一致）。
+
+    # L1 检索结果缓存（挂在 HybridRetriever.search_with_scores）
+    retrieval_cache_enabled: bool = True
+    # 检索结果 TTL（秒）。取 300s：覆盖工厂班次内的高频重复提问，
+    # 同时把「索引重建后旧检索结果残留」的暴露窗口压在 5 分钟内。
+    retrieval_cache_ttl_seconds: int = 300
+    # 检索缓存最大槽位数。检索 key 维度多（query+top_k+租户+密级+过滤+索引版本），
+    # 实际条目数远小于上限；超限按 LRU 淘汰最久未访问项。
+    retrieval_cache_max_entries: int = 256
+
+    # L2 答案缓存（挂在 WS / REST 出口层）
+    answer_cache_enabled: bool = True
+    # 答案 TTL（秒）。取 3600s（1 小时）：覆盖同一班次的重复提问，
+    # key 内含知识库版本摘要，重建索引后旧答案自动失效。
+    answer_cache_ttl_seconds: int = 3600
+    # 答案缓存最大槽位数（按 key 计）。
+    answer_cache_max_entries: int = 256
+    # 索引版本摘要的缓存时长（秒）。避免每次请求都去 stat Chroma 落盘文件。
+    kb_version_token_ttl_seconds: int = 60
 
     @model_validator(mode="after")
     def _resolve_jwt_secret(self) -> "Settings":

@@ -12,8 +12,9 @@
 #                       替代从源码编译 ollama（Go + cmake，耗时长且强依赖外网），
 #                       二进制与现网逐字节一致，零运行时行为漂移。
 #   runtime-with-ollama python:3.10-slim（3.10.21 / Debian trixie，与原镜像同基）
-#                       + torch CPU + 运行时依赖 + 应用代码/向量库/reranker 权重
+#                       + torch CPU + 运行时依赖 + 应用代码/向量库
 #                       + ollama 二进制。compose 的 build.target 指向本阶段。
+#                       reranker 权重自 2026-12-13 起走卷挂载，不在本阶段。
 #
 # 构建: docker compose -f deploy/prod/docker-compose.prod.yml \
 #          --env-file deploy/prod/.env.production build app
@@ -60,8 +61,10 @@ COPY --chown=appuser:appuser scripts/ scripts/
 COPY --chown=appuser:appuser data/docs/ data/docs/
 # 预构建向量库：全新命名卷首次挂载时以此目录内容为种子；已存在的卷不受影响
 COPY --chown=appuser:appuser chroma_data/ chroma_data/
-# 本地 reranker 权重（bge-reranker-base，约 1.1GB，全内网离线口径）
-COPY --chown=appuser:appuser models/bge-reranker-base /app/models/bge-reranker-base
+# 2026-12-13 S3 资源层：reranker 权重（bge-reranker-base，约 1.1GB）不再烤进镜像，
+# 改由 compose 以只读卷挂到 /app/models/bge-reranker-base，镜像目标瘦身约 1.1GB。
+# 权重缺失或为空时，scripts/preflight-rerank.sh 在启动阶段直接拒启动，
+# 不会让重排静默失效（src/rag/reranker.py:61-68 会把加载异常吞掉并退回原序）。
 COPY --chown=appuser:appuser static/ static/
 
 # transformers / huggingface 强制离线，避免运行期尝试联网

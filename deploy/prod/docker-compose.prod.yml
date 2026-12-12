@@ -94,6 +94,15 @@ services:
       - OLLAMA_MAX_LOADED_MODELS=2
       - OLLAMA_FLASH_ATTENTION=1
       - OLLAMA_KV_CACHE_TYPE=q8_0
+      # 2026-12-13 S3 资源层：REST /chat 并发闸门。代码默认 0 = 关闭
+      # （src/config.py:48-53，并由 tests/test_api/test_chat_resilience.py:180-183
+      # 断言锁住），不显式注入等于生产完全没有背压。2 核 + 10G（双模型已占
+      # 9.88G）下无界并发会让请求静默排队、上下文与内存持续膨胀，直到 OOM Killer
+      # 杀容器；容量 1 时第二个在途请求立即 503 + Retry-After（src/api/routes.py:232）。
+      # 1 = 串行，CPU 推理下的正确值。
+      # 覆盖范围仅限 REST /chat；坐席 WS 链路（src/websocket/routes.py）当前没有
+      # 等价背压，已在 docs/journal/2026-12-13-S3-资源层-交接单.md 登记为遗留项。
+      - CHAT_MAX_CONCURRENT=1
       # 宿主若配了 HTTP_PROXY，容器内访问 postgres/redis 会被代理劫持。
       # 这两行让这些**容器内地址**绕过代理。缺了它健康检查会连不上 postgres。
       - no_proxy=127.0.0.1,localhost,ollama,host.docker.internal,postgres,redis
@@ -130,6 +139,11 @@ services:
       # Ollama 模型目录挂出来，避免每次重建镜像都重新拉 4GB 权重。
       - ollama_models:/home/appuser/.ollama
       - ../../data/docs:/app/data/docs:ro
+      # 2026-12-13 S3 资源层：reranker 权重改卷挂载（原先烤进镜像约 1.1GB）。
+      # 宿主须存在 models/bge-reranker-base（.gitignore:131 已忽略，需随部署单独
+      # 分发）；缺失或为空时 scripts/preflight-rerank.sh 直接拒启动，避免重排
+      # 静默失效（src/rag/reranker.py:61-68 会把加载异常吞掉并退回原序）。
+      - ../../models/bge-reranker-base:/app/models/bge-reranker-base:ro
     networks:
       - prod-net
     depends_on:
