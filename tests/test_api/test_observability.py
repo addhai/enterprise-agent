@@ -27,17 +27,15 @@ if ROOT not in sys.path:
 
 from src.api import metrics as m  # noqa: E402
 
-import pytest  # noqa: E402
-
 
 @pytest.fixture
 def client():
     """构造 FastAPI TestClient（沿用仓库既有范式，app 在测试环境可安全 import）。"""
     from fastapi.testclient import TestClient
-
     from src.api.server import app
 
     return TestClient(app)
+
 
 # ---- 应用层真实会吐出的指标（base 名，_bucket/_sum/_count 由 render 派生）----
 APP_METRICS = {
@@ -69,20 +67,66 @@ EXTERNAL_METRICS = {
 
 # PromQL 保留字/函数名——从 expr 抽取指标名时要剔除
 PROMQL_RESERVED = {
-    "sum", "rate", "irate", "histogram_quantile", "count", "avg", "max", "min",
-    "by", "without", "le", "time", "and", "or", "unless", "on", "ignoring",
-    "group_left", "group_right", "offset", "bool", "topk", "bottomk", "quantile",
-    "increase", "delta", "idelta", "stddev", "stdvar", "abs", "ceil", "floor",
-    "round", "clamp", "clamp_min", "clamp_max", "deriv", "predict_linear",
-    "holt_winters", "reset", "changes", "resets", "label_replace", "label_join",
-    "vector", "scalar", "absent", "absent_over_time", "timestamp",
+    "sum",
+    "rate",
+    "irate",
+    "histogram_quantile",
+    "count",
+    "avg",
+    "max",
+    "min",
+    "by",
+    "without",
+    "le",
+    "time",
+    "and",
+    "or",
+    "unless",
+    "on",
+    "ignoring",
+    "group_left",
+    "group_right",
+    "offset",
+    "bool",
+    "topk",
+    "bottomk",
+    "quantile",
+    "increase",
+    "delta",
+    "idelta",
+    "stddev",
+    "stdvar",
+    "abs",
+    "ceil",
+    "floor",
+    "round",
+    "clamp",
+    "clamp_min",
+    "clamp_max",
+    "deriv",
+    "predict_linear",
+    "holt_winters",
+    "reset",
+    "changes",
+    "resets",
+    "label_replace",
+    "label_join",
+    "vector",
+    "scalar",
+    "absent",
+    "absent_over_time",
+    "timestamp",
 }
 
 DASHBOARD_PATH = os.path.join(
     ROOT, "deploy", "monitoring", "grafana", "dashboards", "agent-overview.json"
 )
-PROMETHEUS_PATH = os.path.join(ROOT, "deploy", "monitoring", "prometheus", "prometheus.yml")
-DATASOURCES_PATH = os.path.join(ROOT, "deploy", "monitoring", "grafana", "datasources.yaml")
+PROMETHEUS_PATH = os.path.join(
+    ROOT, "deploy", "monitoring", "prometheus", "prometheus.yml"
+)
+DATASOURCES_PATH = os.path.join(
+    ROOT, "deploy", "monitoring", "grafana", "datasources.yaml"
+)
 
 
 @pytest.fixture
@@ -94,11 +138,17 @@ def seeded():
         {"service": "api", "endpoint": "/health", "status": "200", "method": "GET"},
     )
     m.histogram_observe(
-        "http_request_duration_seconds", 0.03,
+        "http_request_duration_seconds",
+        0.03,
         {"service": "api", "endpoint": "/health", "method": "GET"},
     )
-    m.record_llm_tokens(model="qwen-plus", prompt_tokens=120, completion_tokens=30,
-                         tenant_id="default", success=True)
+    m.record_llm_tokens(
+        model="qwen-plus",
+        prompt_tokens=120,
+        completion_tokens=30,
+        tenant_id="default",
+        success=True,
+    )
     m.gauge_set("agent_quality_score_avg", 0.9)
     m.gauge_set("agent_resolution_rate", 0.8)
     m.gauge_set("agent_escalation_rate", 0.1)
@@ -129,7 +179,7 @@ def test_render_format_has_cumulative_buckets(seeded):
     assert "http_request_duration_seconds_sum" in text
     assert "http_request_duration_seconds_count" in text
     # +Inf 桶计数应等于总观测数（此处 1 次 observe）
-    inf_line = [l for l in text.splitlines() if 'le="+Inf"' in l]
+    inf_line = [line for line in text.splitlines() if 'le="+Inf"' in line]
     assert inf_line, "缺少 +Inf 桶"
     assert inf_line[0].strip().endswith("1")
 
@@ -168,7 +218,7 @@ def test_http_metrics_endpoint(client):
 
 
 def test_dashboard_json_loadable():
-    with open(DASHBOARD_PATH, "r", encoding="utf-8") as f:
+    with open(DASHBOARD_PATH, encoding="utf-8") as f:
         dash = json.load(f)
     assert "panels" in dash, "dashboard 缺 panels 字段"
     assert len(dash["panels"]) >= 10, "面板数量异常偏少"
@@ -187,7 +237,7 @@ def test_dashboard_references_only_known_metrics():
 
     这一步专门防「JSON 合法但面板 No data」——一旦后端指标改名，测试必红。
     """
-    with open(DASHBOARD_PATH, "r", encoding="utf-8") as f:
+    with open(DASHBOARD_PATH, encoding="utf-8") as f:
         dash = json.load(f)
 
     referenced = set()
@@ -212,18 +262,26 @@ def test_dashboard_references_only_known_metrics():
 
 
 def test_prometheus_scrape_path_matches_route():
-    """Prometheus 抓取 api-service 的路径必须与后端真实路由一致。"""
+    """Prometheus 抓取业务应用的路径必须与后端真实路由一致。
+
+    job 名在 P0-5 监控接通过程中由 api-service 改为 app，这里改为按抓取目标
+    （prod-app-1:8000）定位抓取任务，不再依赖 job 名。
+    """
     try:
         import yaml
     except ImportError:
         pytest.skip("PyYAML 不可用，跳过配置校验")
-    with open(PROMETHEUS_PATH, "r", encoding="utf-8") as f:
+    with open(PROMETHEUS_PATH, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
-    api_job = next(
-        (j for j in cfg.get("scrape_configs", []) if j.get("job_name") == "api-service"),
-        None,
-    )
-    assert api_job is not None, "缺少 api-service 抓取任务"
+    api_job = None
+    for job in cfg.get("scrape_configs", []) or []:
+        for static_conf in job.get("static_configs", []) or []:
+            if "prod-app-1:8000" in (static_conf.get("targets") or []):
+                api_job = job
+                break
+        if api_job is not None:
+            break
+    assert api_job is not None, "缺少 prod-app-1:8000 的抓取任务"
     assert api_job.get("metrics_path") == "/api/v1/metrics/prometheus", (
         "抓取路径与后端路由 /api/v1/metrics/prometheus 不一致"
     )
@@ -235,7 +293,7 @@ def test_datasource_uid_aligned():
         import yaml
     except ImportError:
         pytest.skip("PyYAML 不可用，跳过配置校验")
-    with open(DATASOURCES_PATH, "r", encoding="utf-8") as f:
+    with open(DATASOURCES_PATH, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
     prom = next(
         (d for d in cfg.get("datasources", []) if d.get("type") == "prometheus"),

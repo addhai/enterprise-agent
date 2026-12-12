@@ -8,8 +8,9 @@
 - clear 清空
 - Redis 不可用时降级到内存
 """
-import pytest
 
+import pytest
+from langchain_core.messages import AIMessage
 from src.memory.short_term import ShortTermMemory
 
 
@@ -19,9 +20,31 @@ def force_in_memory(monkeypatch):
     monkeypatch.setattr("src.memory.short_term._get_redis", lambda: None)
 
 
+@pytest.fixture
+def offline_summary_llm(monkeypatch):
+    """桩掉最外层模型客户端：摘要走确定性假模型，单测不碰真实 LLM。
+
+    背景：ShortTermMemory._llm_summarize 会真连 LLM（src/memory/short_term.py:169），
+    本机 Ollama 在服务时 7B 按中文提示词回中文摘要，而下面两条断言查的是英文
+    关键词（2026-12-13 实测：OPENAI_API_BASE 指向不可达地址时该用例即通过）。
+    单测必须零外网、零真实模型调用，故在此桩掉模型工厂，只桩最外层。
+    """
+
+    class _FakeChat:
+        def invoke(self, prompt):
+            # 确定性摘要：固定中文前缀 + prompt 尾部原文（含被摘要的对话片段）
+            return AIMessage(content="【对话摘要】" + str(prompt)[-200:])
+
+    monkeypatch.setattr(
+        "src.agent.cancellable_llm.make_chat_model", lambda **kwargs: _FakeChat()
+    )
+    return _FakeChat
+
+
 # ============================================================
 # 基础消息管理
 # ============================================================
+
 
 class TestShortTermMemoryBasic:
     def test_add_message_appends_to_history(self):
@@ -45,6 +68,7 @@ class TestShortTermMemoryBasic:
     def test_max_window_size_from_settings(self):
         """未指定 max_window_size 时应使用 settings.short_term_max_window"""
         from src.config import settings
+
         stm = ShortTermMemory(session_id="test-settings")
         assert stm.max_window_size == settings.short_term_max_window
 
@@ -56,6 +80,7 @@ class TestShortTermMemoryBasic:
 # ============================================================
 # 滑动窗口
 # ============================================================
+
 
 class TestSlidingWindow:
     def test_get_window_returns_recent_messages(self):
@@ -86,8 +111,9 @@ class TestSlidingWindow:
 # 摘要生成（超窗触发）
 # ============================================================
 
+
 class TestSummaryGeneration:
-    def test_summary_generated_when_exceeding_window(self):
+    def test_summary_generated_when_exceeding_window(self, offline_summary_llm):
         """超窗消息包含关键词时应生成摘要"""
         stm = ShortTermMemory(session_id="test-summary", max_window_size=2)
         # 第一条消息含关键词 "password"，会被挤出窗口并触发摘要
@@ -100,7 +126,23 @@ class TestSummaryGeneration:
         # 关键词摘要应包含 password 相关信息
         assert "password" in summary.lower() or "reset" in summary.lower()
 
-    def test_summary_empty_when_no_keywords(self):
+    def test_summary_falls_back_to_keywords_when_llm_unavailable(self, monkeypatch):
+        """LLM 不可用时走关键词降级路径，摘要仍应带出关键词（零外网依赖）"""
+
+        def _boom(**kwargs):
+            raise RuntimeError("llm unavailable in offline test")
+
+        monkeypatch.setattr("src.agent.cancellable_llm.make_chat_model", _boom)
+
+        stm = ShortTermMemory(session_id="test-summary-fallback", max_window_size=2)
+        stm.add_message("user", "I forgot my password, need reset")
+        stm.add_message("assistant", "Please use the reset link")
+        stm.add_message("user", "Thanks")  # 触发超窗
+
+        summary = stm.get_summary()
+        assert "password" in summary.lower() or "reset" in summary.lower()
+
+    def test_summary_empty_when_no_keywords(self, offline_summary_llm):
         """超窗消息不含关键词时摘要可能为空"""
         stm = ShortTermMemory(session_id="test-no-keyword", max_window_size=2)
         stm.add_message("user", "hi")
@@ -119,6 +161,7 @@ class TestSummaryGeneration:
 # ============================================================
 # 对话历史配对
 # ============================================================
+
 
 class TestConversationHistory:
     def test_pairs_user_and_assistant(self):
@@ -172,6 +215,7 @@ class TestConversationHistory:
 # LLM 上下文构建
 # ============================================================
 
+
 class TestContextForLlm:
     def test_context_without_summary(self):
         stm = ShortTermMemory(session_id="test-ctx-no-sum", max_window_size=10)
@@ -183,7 +227,7 @@ class TestContextForLlm:
         assert ctx[0]["role"] == "user"
         assert ctx[1]["role"] == "assistant"
 
-    def test_context_includes_summary_as_system(self):
+    def test_context_includes_summary_as_system(self, offline_summary_llm):
         """有摘要时应作为 system 消息前置"""
         stm = ShortTermMemory(session_id="test-ctx-sum", max_window_size=2)
         stm.add_message("user", "I need a password reset")
@@ -201,6 +245,7 @@ class TestContextForLlm:
 # ============================================================
 # 清空操作
 # ============================================================
+
 
 class TestClear:
     def test_clear_empties_history(self):
