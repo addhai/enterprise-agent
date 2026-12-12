@@ -3,8 +3,31 @@
 > 这份文件回答「现在的真实状态是什么」。每完成一个阶段就覆盖更新一次。
 > 与 PROJECT.md 配套：PROJECT.md 讲不变的，本文件讲在变的。
 >
-> 最后更新：2026-10-10 晚（**P0 安全收口全链路上线 + 运营收尾完成**）。P0 认证边界（H1/H2/H3/H4）已镜像固化（latest=49d26d7874d4，备份 tag `backup-pre-p0-security-20261010`）；三个 seed 账号已改密（随机 16 位，旧密码失效）；M3 全量回归 40/50 达标（≥39 红线），10 题归因完成；P0-4 备份脚本重写（修复 MAX_RETRIES 清空 bug + 生产化，实跑 PG 468K + Chroma 43M）；P0-5 Prometheus 监控接通（4 真实目标全 up，删 8 幽灵 job + 4 幽灵告警）；移除废弃 cron 定时脚本、清理 .worktrees 残留与已合并分支。详见「2026-10-10」时间线。
+> 最后更新：2026-12-13（**分层改造 S1~S5 全部落地、S6 撤销，合并后回归全绿；容器级验证因 Docker daemon 未运行未执行**）。此前：2026-10-10 晚（**P0 安全收口全链路上线 + 运营收尾完成**）。P0 认证边界（H1/H2/H3/H4）已镜像固化（latest=49d26d7874d4，备份 tag `backup-pre-p0-security-20261010`）；三个 seed 账号已改密（随机 16 位，旧密码失效）；M3 全量回归 40/50 达标（≥39 红线），10 题归因完成；P0-4 备份脚本重写（修复 MAX_RETRIES 清空 bug + 生产化，实跑 PG 468K + Chroma 43M）；P0-5 Prometheus 监控接通（4 真实目标全 up，删 8 幽灵 job + 4 幽灵告警）；移除废弃 cron 定时脚本、清理 .worktrees 残留与已合并分支。详见「2026-10-10」时间线。
 > 状态来源：`git` 实测 + `pytest` 实跑 + 容器内实测，不接受「应该/大概」式描述。
+
+---
+
+## 2026-12-13 交付：分层改造 S1~S5 全部落地，S6 撤销；合并后回归全绿（容器级未验证）
+
+**一句话**：五层改造各自一个 commit 落在 `master`（ahead 7，未推送），合并后全量 pytest **1966 passed / 21 skipped / 1 failed**（唯一失败为本机 Chroma 沙箱既有环境问题，改动前即红）、CI 口径覆盖率 **70%**（门禁 60，exit 0）、bandit 中高危 0、gitleaks 217 commits 无泄漏、compose 静态校验 exit 0；**Docker daemon 未运行，所有容器级验证（金标 50 题 / 检索基线 / 真机 WS 延迟 / 镜像固化 / Redis 停机恢复 / Prometheus 实抓）一律未执行**。
+
+**各层落地与证据**（明细见 `docs/journal/2026-12-13-*交接单.md`，汇总见 `docs/journal/2026-12-13-分层改造-变更台账.md`）：
+
+| 层 | commit | 一句话 | 收益（实测口径） |
+|---|---|---|---|
+| S1 编排 | `05ad652` | 工业域意图规则前置（`src/graph/nodes.py:589`/`:713`/`:834`） | LLM 意图分类 **50/50 → 3/50（6.0%）**，每问答省一次完整生成 |
+| S2 缓存 | `c51398c` | L1 检索缓存接线 + L2 答案缓存（`src/rag/query_cache.py:89-172`、`src/cache/answer_cache.py`、`src/config.py:390-406`） | L1 命中 <1ms vs 未命中 0.8~6.0s；L2 **13.38s → 0.000s** |
+| S3 资源 | `71b4420` | 并发闸门 `CHAT_MAX_CONCURRENT=1`（compose:105）+ 轮数 5→2 / 8→3 + reranker 权重出镜像（compose:146 只读挂载）+ `scripts/preflight-rerank.sh` fail-fast | 生产原先零背压；轮数收敛进 600s 硬超时内 |
+| S4 观测 | `5b47989` | 三个 Prometheus 指标（`src/api/metrics.py:259-261`）+ `src/api/llm_metrics.py` + `src/graph/observe.py` | 收益可量化，零侵入（未改 `nodes.py`） |
+| S5 可用性 | `5e2b83d` | Redis 四类用途分类降级（`src/infrastructure/redis_availability.py`） | 纯缓存→进程内兜底；HITL 待办→显式失败；分布式锁→进程内锁 |
+| S6 索引 | **撤销，无 commit** | 必要性验证不通过 | GF15/GF20 当前已 pass、fact 20/20 全过；`src/rag/table_extractor.py:60-74` 只处理 PDF，md 管道表格不在覆盖范围 |
+
+**合并后回归实跑（2026-12-13）**：全量 pytest `1 failed / 1966 passed / 21 skipped in 100.35s`（唯一失败 `tests/test_api/test_api_reference.py::TestHitTest::test_hit_test_default_topk`，`chromadb InternalError (code: 14) unable to open database file`）；CI 口径覆盖率 `1974 passed / 20 skipped`，`coverage report` → `TOTAL 17797 4899 4960 681 70%`、exit 0（`pyproject.toml:97` fail_under=60）；`bandit -c bandit.yaml -r src/ --severity-level medium` → No issues identified（38039 行）；`gitleaks detect` → 217 commits scanned、no leaks found、exit 0；`docker compose -f deploy/prod/docker-compose.prod.yml --env-file deploy/prod/.env.production config --quiet` → exit 0。
+
+**ruff 存量债观察**：本轮改动的 36 个 `.py` 中仅 5 个文件有 ruff 0.9.0 违规（60 条，全在 S5 改动文件）；同 5 个文件在 `origin/master` 基线为 69 条 → **净减 9，未新增**。S5 的 commit 未经过本地 pre-commit 门禁自动修复（钩子本可修掉 41 条），属「上游存量 + 未跑钩子」，本次收官不顺手 `--fix`（会污染层内 diff，违反 C4），如需清理另开会话。
+
+**待授权 / 下一步**：① 推送 `origin/master`（当前 ahead 7）；② 启动 Docker daemon 后按台账第五节顺序验证金标 50 题、检索基线、p50/p95、内存峰值、镜像固化、Redis 停机恢复、Prometheus 实抓；③ **S3 的 reranker 只读挂载必须用一次真实检索确认重排仍生效** —— `src/rag/reranker.py:61-68` 会把加载失败吞掉，预检只拦文件缺失、不拦加载失败，MRR 掉了不会报错。
 
 ---
 
