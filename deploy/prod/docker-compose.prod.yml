@@ -73,6 +73,15 @@ services:
       # ↓↓↓ 全内网离线的核心：下面三行必须指向容器内本地 Ollama
       - OPENAI_API_BASE=http://127.0.0.1:11434/v1
       - LLM_MODEL=${LLM_MODEL:-qwen2.5:7b}
+      # 2026-12-13 容器级验证修：reflect_node 用 settings.llm_complex_model 构造 LLM
+      # （src/graph/nodes.py:2377-2378），而 src/config.py:37 的默认值是 "qwen-max"
+      # —— 本机 Ollama 里根本没有这个模型（只有 qwen2.5:7b / bge-m3），于是每次
+      # reflect 都拿到 Ollama 的 404 Not Found，异常被吞，react_agent 路径的
+      # 「自我反思修正」在生产一直是空转（实测 3 次 404 与 3 道 react 题一一对应）。
+      # 这里显式注入本机真实存在的模型，让 reflect 真正生效。
+      # 副作用：react 题每题会多一次 LLM 调用（CPU 上约 +130~180s），p95 会变差，
+      # 已在 docs/journal/2026-12-13-容器级验证-报告.md 记录代价。
+      - LLM_COMPLEX_MODEL=${LLM_COMPLEX_MODEL:-qwen2.5:7b}
       - EMBEDDING_MODEL=${EMBEDDING_MODEL:-bge-m3}
       - VECTOR_STORE_BACKEND=chroma
       - CHROMA_PERSIST_DIR=/app/chroma_data
@@ -146,6 +155,12 @@ services:
       - ../../models/bge-reranker-base:/app/models/bge-reranker-base:ro
     networks:
       - prod-net
+      # 2026-12-13 容器级验证修：监控栈（docker-compose.monitoring.yml）声明
+      # agent-net 为 external 并抓取 prod-app-1:8000。之前 agent-net 根本没建，
+      # app 也不在任何监控网络里 —— 每次 force-recreate 后 Prometheus 的 app
+      # target 必然掉线，只能靠手工 docker network connect 续命。
+      # 这里把 app 显式挂到 agent-net，recreate 后自动恢复。
+      - agent-net
     depends_on:
       postgres:
         condition: service_healthy
@@ -272,3 +287,10 @@ networks:
   prod-net:
     name: prod-net
     driver: bridge
+  # 2026-12-13 容器级验证新增：与监控栈共用的抓取网络。
+  # docker-compose.monitoring.yml 把 agent-net 声明为 external，本栈同样用
+  # external，避免两套编排互相抢网络的标签。两套编排共享同一张网的前提是
+  # 该网络已存在：新机器上先 `docker network create agent-net` 再起任一套栈。
+  agent-net:
+    name: agent-net
+    external: true

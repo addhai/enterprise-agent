@@ -100,6 +100,73 @@ def test_compose_contract():
     _assert_compose_contract(_compose_doc())
 
 
+# ======================================================================
+# 2026-12-13 容器级验证修（协调者授权，跨 S3 清单，已在交接单登记）
+#   1) reflect 模型必须注入：src/graph/nodes.py:2377-2378 的 reflect_node 用
+#      settings.llm_complex_model，而 src/config.py:37 默认 "qwen-max"；
+#      容器内 Ollama 只有 qwen2.5:7b / bge-m3 → 每次 reflect 404 被吞，
+#      「自我反思修正」在生产一直是空转（实测 3 次 404 ↔ 3 道 react 题）。
+#   2) app 必须挂上监控抓取网络 agent-net：否则每次 force-recreate 后
+#      Prometheus 的 app target 必然掉线，只能手工 network connect 续命。
+# ======================================================================
+
+
+def test_reflect_model_is_injected_and_exists_locally():
+    """compose 必须把 reflect 用的复杂模型指向本机真实存在的模型。"""
+    doc = _compose_doc()
+    env = doc["services"]["app"]["environment"]
+    injected = [e for e in env if e.startswith("LLM_COMPLEX_MODEL=")]
+    assert injected, (
+        "compose 未注入 LLM_COMPLEX_MODEL（reflect 会拿默认 qwen-max 打 404）"
+    )
+    assert injected[0] == "LLM_COMPLEX_MODEL=${LLM_COMPLEX_MODEL:-qwen2.5:7b}", (
+        f"reflect 模型默认值必须是容器内真实存在的 qwen2.5:7b，实际: {injected[0]}"
+    )
+
+    # 同一份 compose 里 LLM_MODEL 也指向 qwen2.5:7b —— 两处必须同款，
+    # 否则 reflect 会去调一个容器里根本没装的模型。
+    llm_model = [e for e in env if e.startswith("LLM_MODEL=")]
+    assert llm_model == ["LLM_MODEL=${LLM_MODEL:-qwen2.5:7b}"]
+
+    # 代码默认仍是云端名（qwen-max，见 src/config.py:37），生产靠 compose 注入纠正；
+    # 因此注入值必须与本机真实存在的模型一致，这里锁死这条口径。
+    from src.config import Settings
+
+    assert Settings.model_fields["llm_complex_model"].default == "qwen-max", (
+        "src/config.py 的 llm_complex_model 默认值若被改动，必须同步复核本用例"
+        "（compose 注入的 LLM_COMPLEX_MODEL 才是生产实际生效值）"
+    )
+
+
+def test_app_is_attached_to_monitoring_network():
+    """app 必须同时挂 prod-net 与 agent-net，否则监控 target 抓不到它。"""
+    doc = _compose_doc()
+    app = doc["services"]["app"]
+    nets = app["networks"]
+    assert "prod-net" in nets, "app 未挂 prod-net"
+    assert "agent-net" in nets, "app 未挂 agent-net（Prometheus 抓 prod-app-1 会掉线）"
+
+    # agent-net 必须与监控栈同名同源（docker-compose.monitoring.yml 声明 external）。
+    agent_net = doc["networks"]["agent-net"]
+    assert agent_net["name"] == "agent-net"
+
+
+def test_monitoring_network_guard_detects_violation():
+    """守卫本身必须有牙：删掉 agent-net 后检查函数必须抛错。"""
+    doc = _compose_doc()
+    doc["services"]["app"]["networks"] = [
+        n for n in doc["services"]["app"]["networks"] if n != "agent-net"
+    ]
+    with pytest.raises(AssertionError):
+        _assert_agent_net(doc)
+
+
+def _assert_agent_net(doc: dict) -> None:
+    nets = doc["services"]["app"]["networks"]
+    assert "agent-net" in nets, "app 未挂 agent-net"
+    assert doc["networks"]["agent-net"]["name"] == "agent-net"
+
+
 def test_compose_contract_detects_violation():
     """守卫本身必须有牙：喂一份删掉闸门的文档，确认检查函数会抛错。"""
     doc = _compose_doc()

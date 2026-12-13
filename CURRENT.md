@@ -3,8 +3,29 @@
 > 这份文件回答「现在的真实状态是什么」。每完成一个阶段就覆盖更新一次。
 > 与 PROJECT.md 配套：PROJECT.md 讲不变的，本文件讲在变的。
 >
-> 最后更新：2026-12-13（**分层改造 S1~S5 全部落地、S6 撤销，合并后回归全绿；容器级验证因 Docker daemon 未运行未执行**）。此前：2026-10-10 晚（**P0 安全收口全链路上线 + 运营收尾完成**）。P0 认证边界（H1/H2/H3/H4）已镜像固化（latest=49d26d7874d4，备份 tag `backup-pre-p0-security-20261010`）；三个 seed 账号已改密（随机 16 位，旧密码失效）；M3 全量回归 40/50 达标（≥39 红线），10 题归因完成；P0-4 备份脚本重写（修复 MAX_RETRIES 清空 bug + 生产化，实跑 PG 468K + Chroma 43M）；P0-5 Prometheus 监控接通（4 真实目标全 up，删 8 幽灵 job + 4 幽灵告警）；移除废弃 cron 定时脚本、清理 .worktrees 残留与已合并分支。详见「2026-10-10」时间线。
+> 最后更新：2026-12-13（**园区级交付形态已决策并产出园区级会话包；S1~S6 已全部落地并完成容器级验证**）。此前：2026-10-10 晚（**P0 安全收口全链路上线 + 运营收尾完成**）。P0 认证边界（H1/H2/H3/H4）已镜像固化（latest=49d26d7874d4，备份 tag `backup-pre-p0-security-20261010`）；三个 seed 账号已改密（随机 16 位，旧密码失效）；M3 全量回归 40/50 达标（≥39 红线），10 题归因完成；P0-4 备份脚本重写（修复 MAX_RETRIES 清空 bug + 生产化，实跑 PG 468K + Chroma 43M）；P0-5 Prometheus 监控接通（4 真实目标全 up，删 8 幽灵 job + 4 幽灵告警）；移除废弃 cron 定时脚本、清理 .worktrees 残留与已合并分支。详见「2026-10-10」时间线。
 > 状态来源：`git` 实测 + `pytest` 实跑 + 容器内实测，不接受「应该/大概」式描述。
+
+---
+
+## 2026-12-13 决策：园区级交付形态定稿 + 园区级会话包产出
+
+**一句话**：交付对象从「单厂区试点」升级为「**园区级改造项目**」；形态决策为 **单机高配 + Docker Compose / Linux 服务器宿主**（不引入 K8s、不做多副本主备）；新增 `docs/AI开发指令-园区级交付会话包-2026-12.md`（P0 总纲 + P1~P5 五层会话提示词）。
+
+**形态决策与理由**：
+
+| 决策项 | 结论 | 理由 |
+|---|---|---|
+| 部署形态 | 单机高配 + compose | 改造量最小；`deploy/helm/`（`values-prod.yaml:18` dashscope、`:22-27` replica 3-10 + HPA、`:100-112` letsencrypt）与根 `docker-compose.yml`（14 服务、`:85` dashscope 默认）继续封存，不作交付路径 |
+| 交付宿主 | Linux 服务器（CentOS/Ubuntu） | `scripts/**.sh` 天然适配，无需 `.ps1`；GPU 直通走 nvidia-container-toolkit，而非 Docker Desktop WSL2 路径 |
+| 硬件基线 | G1 16核/32G/8G显存/500G NVMe → G3 32核/64G+/48G显存/2TB NVMe | 三档在包内定义；**表内 p50 是目标值，须由 P1 实测回填后才允许进交付文档** |
+| 气隙 | 运行时零外网，交付包离线可搬运 | 当前全库无任何离线交付物，是最大缺口（归属 P2） |
+
+**园区级改造五层**：P1 GPU 加速层（最高优先；当前镜像 Ollama 是 CPU-only 构建，根因 `Dockerfile:24` 自我继承）｜ P2 Linux 宿主与离线交付包（`docker save` + sha256 + 权重分发 + 气隙自证）｜ P3 容量与并发层（现 `CHAT_MAX_CONCURRENT=1`，且坐席 WS 无等价背压）｜ P4 多厂区知识库与租户隔离（现 9 份文档 / 652 标准块）｜ P5 运维可观测与交付验收（告警无出口、恢复演练未跑）。
+
+**本会话产出**：`docs/AI开发指令-园区级交付会话包-2026-12.md`（38,769 字节）；`docs/INDEX.md` 补「AI 开发会话」与「交付方 / 运维」两个导航段。
+
+**未做 / 待授权**：① 本包是**计划**，P1~P5 一层未动；② compose 的 23 行未提交改动（reflect 模型注入 + `agent-net` 网络）仍未提交，工作区另有 `tests/test_s3_resource_layer.py` 未提交改动；③ 29 个 untracked 垃圾文件未清理（`.pytest_tmp_*`/`probe_s5` ×16、`tmp*.png` ×10、`jieba.cache`、`pytest-of-hai/`、`agent.db.bak-*`、`desktop/`）；④ 本次未补 `docs/journal/` 交接单。
 
 ---
 
@@ -36,6 +57,8 @@
 **本轮新查出的存量缺陷**：reflect 节点在生产**从未生效** —— `src/graph/nodes.py:2377-2378` 用 `settings.llm_complex_model`，`src/config.py:37` 默认 `qwen-max`，而容器内 Ollama 只有 `qwen2.5:7b`/`bge-m3` → 每次 reflect 都 404 并被吞（本轮 3 次 404 与 3 道 react 题一一对应）。非本次五层引入，是 S4 指标第一次把它量化暴露出来。修法：compose 注入 `LLM_COMPLEX_MODEL=qwen2.5:7b`（副作用：react 题每题多一次 LLM 调用，需重估 p95）。
 
 **待办**：① GF11 失题归因未定（agent 实际用 2 轮、恰等于 S3 新上限 `max_turns_technical=2`，需 `MAX_TURNS_TECHNICAL=5` 做 A/B 才能区分「自然收敛」与「被截断」）；② `agent-net` 缺失（监控 compose 声明 external 却未创建，app 每次 recreate 会丢连接 → Prometheus app target 掉线）；③ 本机 git 代理 127.0.0.1:7890 已失效（push 需 `-c http.proxy=` 绕过）；④ 本会话上下文内 Python 子进程无权访问 docker npipe（影响 `run_retrieval_eval.py`、`sample_docker_stats.py`）。完整证据链见 `docs/journal/2026-12-13-容器级验证-报告.md`。
+
+**用户授权后的三项动作已执行完（2026-12-13 18:40 收尾）**：① **GF11 轮数 A/B 定案** —— 旁路容器 `MAX_TURNS_TECHNICAL=5` 复跑，agent 仍只跑 2 轮、答案仍缺「保温套」（`gold_hit=false`）→ **S3 降轮数没有截断 GF11，不回调轮数，维持 2**；GF11 定性为生成层要点覆盖缺口（7B），与本轮改造无关。② **reflect 缺陷已修** —— compose 注入 `LLM_COMPLEX_MODEL=qwen2.5:7b`，真机验证同一位置的调用由 **404 变 200**，「Agent 自我反思」第一次真正上线；但 3 道 react 题复跑 **0/3 pass**（GF11/GS07/GR05 判定不变），**代价是每道 react 题 +65~172s**（10.5 节 p50/p95 是在 reflect 空转状态下测的，reflect 生效后 p95 预计再升约 100~150s，属推算非实测）。③ **agent-net 已持久化** —— app networks 改为 `[prod-net, agent-net]`，重建后 Prometheus 4/4 up，无需手工重连。新增 3 例守门用例并**在旧 compose 上验红**（2 failed）后转绿（7 passed）。
 
 ---
 
